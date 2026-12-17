@@ -1,0 +1,75 @@
+imu_serial_node:
+  ros__parameters:
+    # ESP32-S3 + BNO055 の USB シリアルポート (ls /dev/ttyACM* /dev/ttyUSB* で確認)
+    serial_port: "/dev/ttyACM0"
+    baudrate: 115200
+    # 基板を裏向き等に付けた場合に左回転でプラスになるよう調整 (+1.0 または -1.0)
+    yaw_sign: 1.0
+    yaw_deg_topic: "/imu/yaw_deg"
+    yaw_rad_topic: "/imu/yaw_rad"
+    status_topic: "/imu/status"
+    reset_yaw_topic: "/imu/reset_yaw"
+
+field_teleop_node:
+  ros__parameters:
+    # true: IMU のヨー角で常に操縦者目線(フィールド座標系)操作 / false: ロボット座標系操作
+    use_field_centric: true
+    max_linear_vel_mps: 1.0     # 最大並進速度 [m/s]
+    max_angular_vel_radps: 2.0  # 最大旋回角速度 [rad/s]
+
+    joy_topic: "/joy"
+    yaw_rad_topic: "/imu/yaw_rad"
+    cmd_vel_topic: "/cmd_vel"
+    reset_yaw_topic: "/imu/reset_yaw"
+
+    axis_x: 1                   # 前後移動に使う軸インデックス (左スティック上下)
+    axis_y: 0                   # 左右移動に使う軸インデックス (左スティック左右)
+    axis_omega: 2               # 旋回に使う軸インデックス (右スティック左右。3,4はL2/R2トリガー)
+    invert_x: false
+    invert_y: false
+    invert_omega: false
+    deadzone: 0.1               # スティックの微小ブレを無視する閾値 (0.0~1.0)
+    estop_button: -1            # 押している間 0 速度にする非常停止ボタン (-1 で無効)
+    reset_yaw_button: -1        # 押した瞬間に IMU へ 'z' を送り正面(0度)リセットするボタン (-1 で無効)
+
+omni_drive_node:
+  ros__parameters:
+    # CAN 通信設定 (実機: "socketcan" / ドライラン: "virtual")
+    can_interface: "socketcan"
+    can_channel: "can0"
+    cmd_vel_topic: "/cmd_vel"
+
+    # DC モーター版 (dc_motor_ctrl) の CAN ID: ESP32_ID + モーター番号 (0~3)
+    # 順番は wheel_angles_deg と対応 (左前, 左後ろ, 右後ろ, 右前)
+    motor_ids: [0x050, 0x051, 0x052, 0x053]
+
+    # モーターの回転方向 (0: 正転, 1: 反転)
+    motor_rot_dirs: [0, 0, 0, 0]
+
+    # 速度 PID ゲイン (0x050 の pid_tuner 結果を 4 輪共通ベースとして設定)
+    vel_pid_p: [40.711, 40.711, 40.711, 40.711]
+    vel_pid_i: [4138.3, 4138.3, 4138.3, 4138.3]
+    vel_pid_d: [0.0, 0.0, 0.0, 0.0]
+
+    # 前送り (フィードフォワード) ゲイン (速度制御は前送りなしでオーバーシュート 2.5% のため 0.0)
+    ff_vel_gain: [0.0, 0.0, 0.0, 0.0]
+    ff_acc_gain: [0.0, 0.0, 0.0, 0.0]
+
+    # 4輪オムニ車体パラメータ (45° X配置・CAD 実測値)
+    wheel_angles_deg: [45.0, 135.0, 225.0, 315.0]
+    wheel_radius_m: 0.0625    # 車輪半径 [m] (直径 125mm)
+    robot_radius_m: 0.258     # ロボット中心から車輪までの距離 [m] (対向中心距離 516.32mm)
+    gear_ratio: 1.0           # モーター軸 / 車輪軸の減速比 (車輪軸エンコーダーなら 1.0)
+    max_wheel_rps: 3.0        # 1輪あたりの安全速度上限 [rps]
+
+web_visualizer_node:
+  ros__parameters:
+    http_host: "0.0.0.0"      # WSL2 なら http://localhost:8765、Khadas なら http://<IP>:8765
+    http_port: 8765
+    wheel_radius_m: 0.0625
+    robot_radius_m: 0.258
+    gear_ratio: 1.0
+    motor_ids: [0x050, 0x051, 0x052, 0x053]
+    axis_x: 1
+    axis_y: 0
+    axis_omega: 2

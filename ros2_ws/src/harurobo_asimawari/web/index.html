@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>春ロボ 4輪オムニ + IMU 2D ビジュアライザ</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Yu Gothic UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid;
+      grid-template-columns: 1fr 440px;
+      height: 100vh;
+      overflow: hidden;
+    }
+    .canvas-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+    }
+    .toolbar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .badge {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #334155;
+    }
+    .badge.ok { background: rgba(34,197,94,0.2); color: #4ade80; border: 1px solid #22c55e; }
+    .badge.warn { background: rgba(245,158,11,0.2); color: #fbbf24; border: 1px solid #f59e0b; }
+    .badge.err { background: rgba(239,68,68,0.2); color: #f87171; border: 1px solid #ef4444; }
+    button {
+      background: #334155;
+      color: var(--text);
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button:hover { background: #475569; }
+    button.primary { background: #0284c7; border-color: #38bdf8; }
+    button.primary:hover { background: #0369a1; }
+    canvas { flex: 1; width: 100%; height: 100%; display: block; }
+    .sidebar {
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .card h3 {
+      margin: 0 0 8px 0;
+      font-size: 13px;
+      color: var(--accent);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 12px; }
+    .kv { background: #0f172a; border-radius: 6px; padding: 6px 8px; }
+    .kv .k { color: var(--muted); font-size: 11px; }
+    .kv .v { font-size: 14px; font-weight: 700; font-family: Consolas, monospace; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: Consolas, monospace; }
+    th, td { padding: 4px 6px; text-align: right; border-bottom: 1px solid #334155; }
+    th:first-child, td:first-child { text-align: left; }
+    .pos { color: #4ade80; }
+    .neg { color: #f87171; }
+    .zero { color: var(--muted); }
+    pre.serial-log {
+      margin: 0;
+      background: #020617;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 7px 8px;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: #fde68a;
+      white-space: pre-wrap;
+      word-break: break-all;
+      min-height: 38px;
+    }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; margin-top: 6px; }
+    .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="canvas-wrap">
+    <div class="toolbar">
+      <strong style="font-size:14px;">春ロボ 4輪オムニ + IMU 2D ビジュアライザ</strong>
+      <span id="canBadge" class="badge err">CAN待機</span>
+      <span id="imuBadge" class="badge warn">IMU待機</span>
+      <div style="flex:1"></div>
+      <label class="hint"><input type="checkbox" id="followCam" checked /> 機体追従</label>
+      <button id="btnReset">位置リセット</button>
+    </div>
+    <canvas id="simCanvas"></canvas>
+  </div>
+
+  <div class="sidebar">
+    <div class="card">
+      <h3>
+        <span>1. IMU・操縦モード（操縦者視点）</span>
+        <span id="modeBadge" class="badge ok">操縦者視点</span>
+      </h3>
+      <div class="grid2">
+        <div class="kv"><div class="k">IMU Yaw (反時計＋)</div><div class="v" id="valImuYaw">0.0 deg</div></div>
+        <div class="kv"><div class="k">IMU 状態 (Hz / Calib)</div><div class="v" id="valImuStat">0.0 Hz / 0</div></div>
+      </div>
+      <div class="row">
+        <button id="btnToggleMode" class="primary">操縦者視点 ⇄ 機体視点</button>
+        <button id="btnImuZero">IMU 正面ゼロリセット (z)</button>
+        <button id="btnFlipImu">IMU 符号反転 (+1)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>2. コントローラー (/joy)</span>
+        <span id="joyBadge" class="badge warn">未受信</span>
+      </h3>
+      <div class="grid2">
+        <div class="kv"><div class="k">左スティック (前 / 左)</div><div class="v" id="valJoyXY">0.00 / 0.00</div></div>
+        <div class="kv"><div class="k">右スティック (旋回)</div><div class="v" id="valJoyW">0.00</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>3. 順運動学・指令チェック</span>
+        <span id="slipBadge" class="badge ok">拘束OK</span>
+      </h3>
+      <div class="grid2">
+        <div class="kv"><div class="k">更新周期 / dt</div><div class="v" id="valHz">0.0 Hz / 0.0 ms</div></div>
+        <div class="kv"><div class="k">拘束残差 |e_slip|</div><div class="v" id="valSlip">0.000 m/s</div></div>
+        <div class="kv"><div class="k">機体座標 vx / vy</div><div class="v" id="valVxy">0.00 / 0.00 m/s</div></div>
+        <div class="kv"><div class="k">位置 (X, Y) / Yaw</div><div class="v" id="valPose">0.00, 0.00 / 0°</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3><span>4. 各車輪の CAN 目標速度 (ah_python_can)</span></h3>
+      <table>
+        <thead><tr><th>車輪 (ID)</th><th>符号</th><th>rps</th><th>RPM</th></tr></thead>
+        <tbody id="wheelBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3><span>5. 最新 IMU シリアル出力（直近 2 行）</span></h3>
+      <pre class="serial-log" id="imuLog">(IMU 受信待ち...)</pre>
+      <div class="hint" style="margin-top:6px;" id="paramHint">r=0.0625 m / L=0.258 m</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("simCanvas");
+    const ctx = canvas.getContext("2d");
+    let latestState = null;
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = canvas.clientWidth * dpr;
+      canvas.height = canvas.clientHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    document.getElementById("btnReset").addEventListener("click", () =>
+      fetch("/api/reset", { method: "POST", body: "{}" })
+    );
+    document.getElementById("btnImuZero").addEventListener("click", () =>
+      fetch("/api/imu_zero", { method: "POST", body: "{}" })
+    );
+    document.getElementById("btnToggleMode").addEventListener("click", () => {
+      const next = !(latestState ? latestState.field_centric : true);
+      fetch("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ field_centric: next }),
+      });
+    });
+    document.getElementById("btnFlipImu").addEventListener("click", () => {
+      const cur = latestState ? latestState.imu_sign : 1.0;
+      fetch("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imu_sign: -cur }),
+      });
+    });
+
+    async function pollState() {
+      try {
+        const res = await fetch("/api/state");
+        latestState = await res.json();
+        updateUI(latestState);
+      } catch (e) {}
+    }
+    setInterval(pollState, 33);
+
+    function updateUI(s) {
+      const canBadge = document.getElementById("canBadge");
+      if (s.wheel_health.age_ms < 0 || s.wheel_health.age_ms > 500) {
+        canBadge.textContent = "ドライバ待機";
+        canBadge.className = "badge err";
+      } else {
+        canBadge.textContent = `CAN送信中 (${s.wheel_health.hz} Hz)`;
+        canBadge.className = "badge ok";
+      }
+
+      const imuBadge = document.getElementById("imuBadge");
+      if (s.imu_health.age_ms < 0 || s.imu_health.age_ms > 500) {
+        imuBadge.textContent = "IMU未受信";
+        imuBadge.className = "badge warn";
+      } else {
+        imuBadge.textContent = `IMU OK (${s.imu_health.hz} Hz)`;
+        imuBadge.className = "badge ok";
+      }
+
+      const modeBadge = document.getElementById("modeBadge");
+      if (s.field_centric) {
+        modeBadge.textContent = "操縦者視点 (Field)";
+        modeBadge.className = "badge ok";
+      } else {
+        modeBadge.textContent = "機体視点 (Body)";
+        modeBadge.className = "badge warn";
+      }
+      document.getElementById("btnFlipImu").textContent =
+        `IMU 符号反転 (${s.imu_sign > 0 ? "+1" : "-1"})`;
+
+      document.getElementById("valImuYaw").textContent = `${s.imu_health.yaw_deg.toFixed(1)} deg`;
+      document.getElementById("valImuStat").textContent =
+        s.imu_connected ? `${s.imu_health.hz.toFixed(1)} Hz / Cal=${s.imu_health.status}` : "未受信 (0°扱い)";
+
+      const joyBadge = document.getElementById("joyBadge");
+      if (s.joy.age_ms < 0 || s.joy.age_ms > 500) {
+        joyBadge.textContent = "未受信";
+        joyBadge.className = "badge warn";
+      } else {
+        joyBadge.textContent = "接続中";
+        joyBadge.className = "badge ok";
+      }
+      document.getElementById("valJoyXY").textContent = `${s.joy.x.toFixed(2)} / ${s.joy.y.toFixed(2)}`;
+      document.getElementById("valJoyW").textContent = `${s.joy.omega.toFixed(2)}`;
+
+      const slipAbs = Math.abs(s.vel.slip);
+      const slipBadge = document.getElementById("slipBadge");
+      slipBadge.textContent = slipAbs > 0.05 ? "拘束異常!" : "拘束OK";
+      slipBadge.className = slipAbs > 0.05 ? "badge err" : "badge ok";
+
+      document.getElementById("valHz").textContent =
+        `${s.wheel_health.hz.toFixed(1)} Hz / ${s.wheel_health.dt_ms.toFixed(1)} ms`;
+      document.getElementById("valSlip").textContent = `${slipAbs.toFixed(3)} m/s`;
+      document.getElementById("valVxy").textContent =
+        `${s.vel.vx.toFixed(2)} / ${s.vel.vy.toFixed(2)} m/s`;
+      document.getElementById("valPose").textContent =
+        `${s.pose.x.toFixed(2)}, ${s.pose.y.toFixed(2)} / ${s.pose.yaw_deg.toFixed(0)}°`;
+
+      // harurobo_asimawari の順: [0: FL(45°), 1: RL(135°), 2: RR(225°), 3: FR(315°)]
+      const labels = ["FL 左前", "RL 左後", "RR 右後", "FR 右前"];
+      document.getElementById("wheelBody").innerHTML = labels.map((label, i) => {
+        const rps = s.wheels.rps[i];
+        const rpm = s.wheels.rpm[i];
+        const id = s.wheels.ids[i] || "";
+        const cls = rps > 0.01 ? "pos" : (rps < -0.01 ? "neg" : "zero");
+        const sign = rps > 0.01 ? "+" : (rps < -0.01 ? "−" : "0");
+        return `<tr><td>${label} (${id})</td><td class="${cls}">${sign}</td><td class="${cls}">${rps.toFixed(2)}</td><td>${rpm.toFixed(1)}</td></tr>`;
+      }).join("");
+
+      document.getElementById("imuLog").textContent =
+        s.recent_imu_lines.length ? s.recent_imu_lines.join("\n") : "(IMU 受信待ち...)";
+      document.getElementById("paramHint").textContent =
+        `r=${s.params.wheel_radius_m} m / L=${s.params.robot_radius_m} m / gear=${s.params.gear_ratio}`;
+    }
+
+    function draw() {
+      requestAnimationFrame(draw);
+      const W = canvas.clientWidth;
+      const H = canvas.clientHeight;
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = "#0b1220";
+      ctx.fillRect(0, 0, W, H);
+
+      const pxPerM = 120;
+      const s = latestState;
+      const rx = s ? s.pose.x : 0;
+      const ry = s ? s.pose.y : 0;
+      const yaw = s ? s.pose.yaw_rad : 0;
+      const follow = document.getElementById("followCam").checked;
+      const camX = follow ? rx : 0;
+      const camY = follow ? ry : 0;
+
+      const toScreen = (wx, wy) => [
+        W / 2 - (wy - camY) * pxPerM,
+        H / 2 - (wx - camX) * pxPerM,
+      ];
+
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1;
+      const minX = Math.floor(camX - H / (2 * pxPerM)) - 1;
+      const maxX = Math.ceil(camX + H / (2 * pxPerM)) + 1;
+      const minY = Math.floor(camY - W / (2 * pxPerM)) - 1;
+      const maxY = Math.ceil(camY + W / (2 * pxPerM)) + 1;
+      for (let gx = minX; gx <= maxX; gx++) {
+        const [, sy] = toScreen(gx, 0);
+        ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(W, sy); ctx.stroke();
+      }
+      for (let gy = minY; gy <= maxY; gy++) {
+        const [sx] = toScreen(0, gy);
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, H); ctx.stroke();
+      }
+
+      ctx.fillStyle = "rgba(56,189,248,0.85)";
+      ctx.font = "bold 12px sans-serif";
+      ctx.fillText("▲ 操縦者から見た「前 (+X)」", 16, 24);
+
+      const [ox, oy] = toScreen(0, 0);
+      ctx.strokeStyle = "rgba(239,68,68,0.6)";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, oy - 50); ctx.stroke();
+      ctx.strokeStyle = "rgba(34,197,94,0.6)";
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox - 50, oy); ctx.stroke();
+
+      if (s && s.trail.length > 1) {
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        s.trail.forEach((pt, idx) => {
+          const [sx, sy] = toScreen(pt[0], pt[1]);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+
+      const [rsx, rsy] = toScreen(rx, ry);
+      const L = s ? s.params.robot_radius_m : 0.258;
+      const bodyHalf = Math.max(24, L * pxPerM * 0.85);
+
+      ctx.save();
+      ctx.translate(rsx, rsy);
+      ctx.rotate(-yaw);
+
+      ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+      ctx.strokeStyle = (s && s.field_centric) ? "#22c55e" : "#f59e0b";
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(-bodyHalf, -bodyHalf, bodyHalf * 2, bodyHalf * 2);
+      ctx.strokeRect(-bodyHalf, -bodyHalf, bodyHalf * 2, bodyHalf * 2);
+
+      // 機体の正面矢印
+      ctx.strokeStyle = "#facc15";
+      ctx.fillStyle = "#facc15";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, -bodyHalf - 16); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -bodyHalf - 22);
+      ctx.lineTo(-7, -bodyHalf - 10);
+      ctx.lineTo(7, -bodyHalf - 10);
+      ctx.closePath();
+      ctx.fill();
+
+      // [0: FL(45°), 1: RL(135°), 2: RR(225°), 3: FR(315°)]
+      const wheelAnglesDeg = [45, 135, 225, 315];
+      const wheelNames = ["FL", "RL", "RR", "FR"];
+      const omegas = s ? s.wheels.rad_s : [0, 0, 0, 0];
+
+      wheelAnglesDeg.forEach((deg, i) => {
+        const th = deg * Math.PI / 180;
+        const lx = Math.cos(th) * L * pxPerM;
+        const ly = Math.sin(th) * L * pxPerM;
+        const wx = -ly, wy = -lx;
+        const tsx = -Math.cos(th), tsy = Math.sin(th);
+
+        ctx.save();
+        ctx.translate(wx, wy);
+        ctx.rotate(Math.atan2(tsy, tsx));
+        ctx.fillStyle = "#0f172a";
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 2;
+        ctx.fillRect(-12, -5, 24, 10);
+        ctx.strokeRect(-12, -5, 24, 10);
+
+        const w = omegas[i];
+        if (Math.abs(w) > 0.05) {
+          const len = Math.max(-45, Math.min(45, w * 4.0));
+          ctx.strokeStyle = w > 0 ? "#4ade80" : "#f87171";
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
+        }
+        ctx.restore();
+
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "11px Consolas";
+        ctx.fillText(wheelNames[i], wx - 8, wy - 10);
+      });
+
+      ctx.restore();
+    }
+    draw();
+  </script>
+</body>
+</html>

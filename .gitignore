@@ -1,0 +1,17 @@
+# ROS 2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Local symlink to ah_robocon_libs (created per environment in setup)
+ros2_ws/src/ah_robocon_libs
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Editor / OS
+.vscode/
+.DS_Store
