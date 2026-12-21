@@ -1,15 +1,18 @@
 """/cmd_vel (ロボット座標系の目標速度) から 4 輪オムニの各モーター速度を計算し、CAN で送信する ROS 2 ノード."""
 
+import json
+import threading
 import time
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from ah_python_lib import ah_python_can as ahcan
 import can
 from geometry_msgs.msg import Twist
 from harurobo_asimawari.omni_kinematics import OmniKinematics
+from harurobo_asimawari.wheel_diag_node import CanDiagWorker, WheelDiagState
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Bool, Float64MultiArray, String
 
 
 class OmniDriveNode(Node):
@@ -31,6 +34,8 @@ class OmniDriveNode(Node):
 
         self._can_closed = False
         self._last_wheel_rps: List[float] = [0.0] * len(self.motor_ids)
+        self._diag_lock = threading.Lock()
+        self._diag_active = False
 
         if bus is not None:
             self.bus = bus
@@ -39,11 +44,25 @@ class OmniDriveNode(Node):
             self.bus = can.Bus(interface=self.can_interface, channel=self.can_channel)
             self._owns_bus = True
 
+        self.diag_state = WheelDiagState(
+            motor_ids=self.motor_ids,
+            motor_rot_dirs=self.motor_rot_dirs,
+            vel_pid_p=self.vel_pid_p,
+            vel_pid_i=self.vel_pid_i,
+            vel_pid_d=self.vel_pid_d,
+            ff_vel_gain=self.ff_vel_gain,
+            ff_acc_gain=self.ff_acc_gain,
+        )
+        self.diag_state.set_status('通常操縦モード中（診断待機）')
+        self.diag_worker = CanDiagWorker(self.bus, self.diag_state)
+
         self.wheel_rps_pub = self.create_publisher(
             Float64MultiArray,
             self.wheel_rps_topic,
             10,
         )
+        self.diag_state_pub = self.create_publisher(String, '/diag/state', 10)
+        self.diag_active_pub = self.create_publisher(Bool, '/diag/active', 10)
         self._init_motors()
 
         self.cmd_vel_sub = self.create_subscription(
@@ -52,7 +71,14 @@ class OmniDriveNode(Node):
             self.cmd_vel_callback,
             10,
         )
+        self.diag_cmd_sub = self.create_subscription(
+            String,
+            '/diag/cmd',
+            self.diag_cmd_callback,
+            10,
+        )
         self.state_timer = self.create_timer(0.05, self._publish_wheel_rps)
+        self.diag_timer = self.create_timer(0.06, self._publish_diag_state)
 
         self.get_logger().info(
             f'OmniDriveNode started (interface={self.can_interface}, '
@@ -154,6 +180,109 @@ class OmniDriveNode(Node):
         msg.data = list(self._last_wheel_rps)
         self.wheel_rps_pub.publish(msg)
 
+    def _publish_diag_state(self) -> None:
+        active_msg = Bool()
+        active_msg.data = self._diag_active
+        self.diag_active_pub.publish(active_msg)
+
+        snap = self.diag_state.snapshot()
+        snap['diag_active'] = self._diag_active
+        snap['driver_connected'] = True
+        state_msg = String()
+        state_msg.data = json.dumps(snap, ensure_ascii=False)
+        self.diag_state_pub.publish(state_msg)
+
+    def enter_diag_mode(self) -> None:
+        """通常操縦を一時停止し、4輪同時診断モード (単一スレッド CAN 読出・PWM/速度テスト) へ切り替える."""
+        with self._diag_lock:
+            if self._diag_active or self._can_closed:
+                return
+            self._diag_active = True
+            ahcan.stop_resend()
+            self._last_wheel_rps = [0.0] * len(self.motor_ids)
+            with self.diag_state.lock:
+                self.diag_state.vel_pid_p = list(self.vel_pid_p)
+                self.diag_state.vel_pid_i = list(self.vel_pid_i)
+                self.diag_state.vel_pid_d = list(self.vel_pid_d)
+            self.diag_state.set_status('診断モード開始（操縦一時停止・4輪読出中）')
+            self.diag_worker.start()
+            self.get_logger().info('Switched to 4-wheel diagnostic mode (teleop paused).')
+        self._publish_diag_state()
+
+    def exit_diag_mode(self) -> None:
+        """診断モードを終了し、全輪を速度制御モードへ戻して通常操縦を再開する."""
+        with self._diag_lock:
+            if not self._diag_active or self._can_closed:
+                return
+            self.diag_worker.stop()
+            with self.diag_state.lock:
+                self.vel_pid_p = list(self.diag_state.vel_pid_p)
+                self.vel_pid_i = list(self.diag_state.vel_pid_i)
+                self.vel_pid_d = list(self.diag_state.vel_pid_d)
+            self._init_motors()
+            self._diag_active = False
+            self.diag_state.set_status('通常操縦モード中（診断待機）')
+            self.get_logger().info('Exited diagnostic mode; resumed normal teleop.')
+        self._publish_diag_state()
+
+    def handle_diag_command(self, data: Dict) -> None:
+        """Web UI (/diag) からの診断コマンドを処理する."""
+        action = str(data.get('action', '')).strip()
+        if action == 'enter':
+            self.enter_diag_mode()
+            return
+        if action == 'exit':
+            self.exit_diag_mode()
+            return
+        if action in ('stop', 'pwm', 'vel'):
+            if not self._diag_active:
+                self.enter_diag_mode()
+            self.diag_worker.enqueue(action, data)
+            return
+        if action == 'clear':
+            if self._diag_active:
+                self.diag_worker.enqueue('clear')
+            else:
+                self.diag_state.clear_history()
+            return
+        if action == 'enabled':
+            if self._diag_active:
+                self.diag_worker.enqueue('enabled', data)
+            else:
+                flags = data.get('enabled', [])
+                with self.diag_state.lock:
+                    if len(flags) == len(self.diag_state.enabled):
+                        self.diag_state.enabled = [bool(x) for x in flags]
+            return
+        if action == 'pid':
+            if self._diag_active:
+                self.diag_worker.enqueue('pid', data)
+            else:
+                kp = float(data.get('p', self.vel_pid_p[0]))
+                ki = float(data.get('i', self.vel_pid_i[0]))
+                kd = float(data.get('d', self.vel_pid_d[0]))
+                n = len(self.motor_ids)
+                self.vel_pid_p = [kp] * n
+                self.vel_pid_i = [ki] * n
+                self.vel_pid_d = [kd] * n
+                with self.diag_state.lock:
+                    self.diag_state.vel_pid_p = [kp] * n
+                    self.diag_state.vel_pid_i = [ki] * n
+                    self.diag_state.vel_pid_d = [kd] * n
+                for mid in self.motor_ids:
+                    self._call_can(ahcan.set_vel_pid_gain, mid, kp, ki, kd, self.bus)
+                    time.sleep(0.004)
+                self.diag_state.set_status(f'全4輪 PID 更新: P={kp}, I={ki}, D={kd}')
+
+    def diag_cmd_callback(self, msg: String) -> None:
+        try:
+            data = json.loads(msg.data)
+        except json.JSONDecodeError:
+            self.get_logger().warn(f'Invalid JSON on /diag/cmd: {msg.data}')
+            return
+        if isinstance(data, dict):
+            self.handle_diag_command(data)
+
     def _send_wheel_velocities(self, wheel_rps: List[float]) -> None:
         for motor_id, rps in zip(self.motor_ids, wheel_rps):
             self._call_can(ahcan.set_goal_vel, motor_id, rps, self.bus)
@@ -161,6 +290,8 @@ class OmniDriveNode(Node):
         self._publish_wheel_rps()
 
     def cmd_vel_callback(self, msg: Twist) -> None:
+        if self._diag_active:
+            return
         wheel_rps = self.kinematics.compute_wheel_rps(
             msg.linear.x,
             msg.linear.y,
@@ -174,6 +305,9 @@ class OmniDriveNode(Node):
             return
         self._can_closed = True
         try:
+            if self._diag_active:
+                self.diag_worker.stop()
+                self._diag_active = False
             for motor_id in self.motor_ids:
                 self._call_can(ahcan.set_stop_mode, motor_id, self.bus)
                 time.sleep(0.002)

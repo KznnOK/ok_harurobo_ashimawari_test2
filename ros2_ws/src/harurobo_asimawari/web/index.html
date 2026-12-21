@@ -64,6 +64,20 @@
     button:hover { background: #475569; }
     button.primary { background: #0284c7; border-color: #38bdf8; }
     button.primary:hover { background: #0369a1; }
+    a.nav-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #0f766e;
+      color: #f0fdfa;
+      border: 1px solid #2dd4bf;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    a.nav-link:hover { background: #115e59; }
     canvas { flex: 1; width: 100%; height: 100%; display: block; }
     .sidebar {
       overflow-y: auto;
@@ -119,7 +133,10 @@
       <strong style="font-size:14px;">春ロボ 4輪オムニ + IMU 2D ビジュアライザ</strong>
       <span id="canBadge" class="badge err">CAN待機</span>
       <span id="imuBadge" class="badge warn">IMU待機</span>
+      <span id="diagBadge" class="badge warn" style="display:none;">診断モード中（操縦停止）</span>
+      <button id="btnExitDiag" class="primary" style="display:none;">通常操縦へ戻す</button>
       <div style="flex:1"></div>
+      <a href="/diag" class="nav-link">4輪診断ツール (/diag) →</a>
       <label class="hint"><input type="checkbox" id="followCam" checked /> 機体追従</label>
       <button id="btnReset">位置リセット</button>
     </div>
@@ -133,12 +150,13 @@
         <span id="modeBadge" class="badge ok">操縦者視点</span>
       </h3>
       <div class="grid2">
-        <div class="kv"><div class="k">IMU Yaw (反時計＋)</div><div class="v" id="valImuYaw">0.0 deg</div></div>
+        <div class="kv"><div class="k">IMU Yaw / 目標 Yaw</div><div class="v" id="valImuYaw">0.0 / 0.0 deg</div></div>
         <div class="kv"><div class="k">IMU 状態 (Hz / Calib)</div><div class="v" id="valImuStat">0.0 Hz / 0</div></div>
       </div>
       <div class="row">
         <button id="btnToggleMode" class="primary">操縦者視点 ⇄ 機体視点</button>
-        <button id="btnImuZero">IMU 正面ゼロリセット (z)</button>
+        <button id="btnToggleHH">ヘディングホールド: ON</button>
+        <button id="btnImuZero">IMU ゼロリセット (z)</button>
         <button id="btnFlipImu">IMU 符号反転 (+1)</button>
       </div>
     </div>
@@ -146,7 +164,11 @@
     <div class="card">
       <h3>
         <span>2. コントローラー (/joy)</span>
-        <span id="joyBadge" class="badge warn">未受信</span>
+        <span>
+          <span id="turnBadge" class="badge" style="display:none;">90°旋回中</span>
+          <span id="slowBadge" class="badge">通常速度</span>
+          <span id="joyBadge" class="badge warn">未受信</span>
+        </span>
       </h3>
       <div class="grid2">
         <div class="kv"><div class="k">左スティック (前 / 左)</div><div class="v" id="valJoyXY">0.00 / 0.00</div></div>
@@ -199,6 +221,9 @@
     document.getElementById("btnReset").addEventListener("click", () =>
       fetch("/api/reset", { method: "POST", body: "{}" })
     );
+    document.getElementById("btnExitDiag").addEventListener("click", () =>
+      fetch("/api/diag/exit", { method: "POST", body: "{}" })
+    );
     document.getElementById("btnImuZero").addEventListener("click", () =>
       fetch("/api/imu_zero", { method: "POST", body: "{}" })
     );
@@ -208,6 +233,14 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ field_centric: next }),
+      });
+    });
+    document.getElementById("btnToggleHH").addEventListener("click", () => {
+      const next = !(latestState ? latestState.heading_hold : true);
+      fetch("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ heading_hold: next }),
       });
     });
     document.getElementById("btnFlipImu").addEventListener("click", () => {
@@ -238,6 +271,16 @@
         canBadge.className = "badge ok";
       }
 
+      const diagBadge = document.getElementById("diagBadge");
+      const btnExitDiag = document.getElementById("btnExitDiag");
+      if (s.diag_active) {
+        diagBadge.style.display = "inline-block";
+        btnExitDiag.style.display = "inline-block";
+      } else {
+        diagBadge.style.display = "none";
+        btnExitDiag.style.display = "none";
+      }
+
       const imuBadge = document.getElementById("imuBadge");
       if (s.imu_health.age_ms < 0 || s.imu_health.age_ms > 500) {
         imuBadge.textContent = "IMU未受信";
@@ -257,10 +300,30 @@
       }
       document.getElementById("btnFlipImu").textContent =
         `IMU 符号反転 (${s.imu_sign > 0 ? "+1" : "-1"})`;
+      document.getElementById("btnToggleHH").textContent =
+        `ヘディングホールド: ${s.heading_hold ? "ON" : "OFF"}`;
 
-      document.getElementById("valImuYaw").textContent = `${s.imu_health.yaw_deg.toFixed(1)} deg`;
+      document.getElementById("valImuYaw").textContent =
+        `${s.imu_health.yaw_deg.toFixed(1)} / ${s.target_yaw_deg.toFixed(1)} deg`;
       document.getElementById("valImuStat").textContent =
         s.imu_connected ? `${s.imu_health.hz.toFixed(1)} Hz / Cal=${s.imu_health.status}` : "未受信 (0°扱い)";
+
+      const slowBadge = document.getElementById("slowBadge");
+      if (s.slow_mode) {
+        slowBadge.textContent = "低速 (R1)";
+        slowBadge.className = "badge warn";
+      } else {
+        slowBadge.textContent = "通常速度";
+        slowBadge.className = "badge";
+      }
+
+      const turnBadge = document.getElementById("turnBadge");
+      if (s.turning_90) {
+        turnBadge.style.display = "inline-block";
+        turnBadge.className = "badge ok";
+      } else {
+        turnBadge.style.display = "none";
+      }
 
       const joyBadge = document.getElementById("joyBadge");
       if (s.joy.age_ms < 0 || s.joy.age_ms > 500) {

@@ -46,7 +46,14 @@ class VisualizerState:
         self.axis_omega = int(axis_omega)
 
         self.field_centric = True
+        self.heading_hold = True
+        self.slow_mode = False
+        self.turning_90 = False
+        self.target_yaw_deg = 0.0
         self.imu_sign = 1.0
+        self.diag_active = False
+        self.diag_snapshot: Optional[Dict] = None
+        self.last_diag_time: Optional[float] = None
 
         self.x = 0.0
         self.y = 0.0
@@ -164,9 +171,73 @@ class VisualizerState:
         with self.lock:
             self.field_centric = bool(enabled)
 
+    def set_heading_hold(self, enabled: bool) -> None:
+        with self.lock:
+            self.heading_hold = bool(enabled)
+
+    def set_slow_mode(self, active: bool) -> None:
+        with self.lock:
+            self.slow_mode = bool(active)
+
+    def set_turning_90(self, active: bool) -> None:
+        with self.lock:
+            self.turning_90 = bool(active)
+
+    def set_target_yaw_deg(self, deg: float) -> None:
+        with self.lock:
+            self.target_yaw_deg = float(deg)
+
     def set_imu_sign(self, sign: float) -> None:
         with self.lock:
             self.imu_sign = -1.0 if sign < 0.0 else 1.0
+
+    def set_diag_active(self, active: bool) -> None:
+        with self.lock:
+            self.diag_active = bool(active)
+
+    def update_diag_state(self, payload: Dict, now: float) -> None:
+        with self.lock:
+            self.diag_snapshot = dict(payload)
+            self.last_diag_time = now
+            if 'diag_active' in payload:
+                self.diag_active = bool(payload['diag_active'])
+
+    def diag_state_snapshot(self) -> Dict:
+        now = time.monotonic()
+        with self.lock:
+            fresh = (
+                self.diag_snapshot is not None
+                and self.last_diag_time is not None
+                and (now - self.last_diag_time) < 2.0
+            )
+            if fresh and self.diag_snapshot is not None:
+                snap = dict(self.diag_snapshot)
+                snap['diag_active'] = self.diag_active
+                snap['driver_connected'] = True
+                return snap
+
+            n = len(self.motor_ids)
+            return {
+                'diag_active': False,
+                'driver_connected': False,
+                'mode': 'stop',
+                'target_pwm': 0.0,
+                'target_vel': 0.0,
+                'enabled': [True] * n,
+                'motor_ids': [f'0x{mid:03X}' for mid in self.motor_ids],
+                'rot_dirs': [0] * n,
+                'pid': {'p': [40.711] * n, 'i': [4138.3] * n, 'd': [0.0] * n},
+                'pos_deg': [None] * n,
+                'vel_rps': [None] * n,
+                'avg_vel_rps': [None] * n,
+                'rx_ok': [0] * n,
+                'rx_miss': [0] * n,
+                'spread_rps': None,
+                'spread_pct': None,
+                'poll_hz': 0.0,
+                'status_message': 'omni_drive_node 待機中（CAN ドライバ未接続）',
+                'history': [],
+            }
 
     @staticmethod
     def _calc_hz(timestamps: collections.deque) -> float:
@@ -202,7 +273,12 @@ class VisualizerState:
             rpms = [r * 60.0 for r in self.wheel_rps]
             return {
                 'field_centric': self.field_centric,
+                'heading_hold': self.heading_hold,
+                'slow_mode': self.slow_mode,
+                'turning_90': self.turning_90,
+                'target_yaw_deg': round(self.target_yaw_deg, 1),
                 'imu_sign': self.imu_sign,
+                'diag_active': self.diag_active,
                 'imu_connected': imu_fresh,
                 'pose': {
                     'x': round(self.x, 4),
@@ -262,9 +338,13 @@ class _ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 class WebVisualizerNode(Node):
-    """2D ロボット姿勢・移動ビジュアライザ HTTP サーバー内蔵 ROS 2 ノード."""
+    """2D ロボット姿勢・移動ビジュアライザ + 4輪同時診断 HTTP サーバー内蔵 ROS 2 ノード."""
 
-    def __init__(self, start_http_server: bool = True) -> None:
+    def __init__(
+        self,
+        start_http_server: bool = True,
+        http_port: Optional[int] = None,
+    ) -> None:
         super().__init__('web_visualizer_node')
 
         self.declare_parameter('http_host', '0.0.0.0')
@@ -278,7 +358,11 @@ class WebVisualizerNode(Node):
         self.declare_parameter('axis_omega', 2)
 
         self.http_host = str(self.get_parameter('http_host').value)
-        self.http_port = int(self.get_parameter('http_port').value)
+        self.http_port = (
+            int(self.get_parameter('http_port').value)
+            if http_port is None
+            else int(http_port)
+        )
 
         self.state = VisualizerState(
             wheel_radius_m=float(self.get_parameter('wheel_radius_m').value),
@@ -298,11 +382,19 @@ class WebVisualizerNode(Node):
         self.create_subscription(Twist, '/cmd_vel', self._on_cmd_vel, 10)
         self.create_subscription(Joy, '/joy', self._on_joy, 10)
         self.create_subscription(Bool, '/teleop/field_centric', self._on_field_centric, 10)
+        self.create_subscription(Bool, '/teleop/heading_hold', self._on_heading_hold, 10)
+        self.create_subscription(Bool, '/teleop/slow_mode', self._on_slow_mode, 10)
+        self.create_subscription(Bool, '/teleop/turning_90', self._on_turning_90, 10)
+        self.create_subscription(Float64, '/teleop/target_yaw_deg', self._on_target_yaw_deg, 10)
+        self.create_subscription(String, '/diag/state', self._on_diag_state, 10)
+        self.create_subscription(Bool, '/diag/active', self._on_diag_active, 10)
 
         # ROS 2 操作用配信（ブラウザのボタンから発火）
         self.reset_yaw_pub = self.create_publisher(Empty, '/imu/reset_yaw', 10)
         self.set_fc_pub = self.create_publisher(Bool, '/teleop/set_field_centric', 10)
+        self.set_hh_pub = self.create_publisher(Bool, '/teleop/set_heading_hold', 10)
         self.set_yaw_sign_pub = self.create_publisher(Float64, '/imu/set_yaw_sign', 10)
+        self.diag_cmd_pub = self.create_publisher(String, '/diag/cmd', 10)
 
         self._server: Optional[_ThreadedHTTPServer] = None
         self._http_thread: Optional[threading.Thread] = None
@@ -317,7 +409,8 @@ class WebVisualizerNode(Node):
             )
             self._http_thread.start()
             self.get_logger().info(
-                f'WebVisualizerNode started: http://localhost:{self.http_port} '
+                f'WebVisualizerNode started: http://localhost:{self.http_port}/ '
+                f'& http://localhost:{self.http_port}/diag '
                 f'(bound {self.http_host}:{self.http_port})'
             )
 
@@ -353,6 +446,34 @@ class WebVisualizerNode(Node):
     def _on_field_centric(self, msg: Bool) -> None:
         self.state.set_field_centric(msg.data)
 
+    def _on_heading_hold(self, msg: Bool) -> None:
+        self.state.set_heading_hold(msg.data)
+
+    def _on_slow_mode(self, msg: Bool) -> None:
+        self.state.set_slow_mode(msg.data)
+
+    def _on_turning_90(self, msg: Bool) -> None:
+        self.state.set_turning_90(msg.data)
+
+    def _on_target_yaw_deg(self, msg: Float64) -> None:
+        self.state.set_target_yaw_deg(msg.data)
+
+    def _on_diag_active(self, msg: Bool) -> None:
+        self.state.set_diag_active(msg.data)
+
+    def _on_diag_state(self, msg: String) -> None:
+        try:
+            payload = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+        if isinstance(payload, dict):
+            self.state.update_diag_state(payload, time.monotonic())
+
+    def _publish_diag_cmd(self, payload: Dict) -> None:
+        msg = String()
+        msg.data = json.dumps(payload, ensure_ascii=False)
+        self.diag_cmd_pub.publish(msg)
+
     def _make_handler(self, web_dir: str):
         node = self
 
@@ -364,7 +485,8 @@ class WebVisualizerNode(Node):
                 pass
 
             def do_GET(self):
-                if self.path == '/api/state':
+                path = self.path.split('?', 1)[0]
+                if path == '/api/state':
                     body = json.dumps(node.state.snapshot(), ensure_ascii=False).encode('utf-8')
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -372,11 +494,24 @@ class WebVisualizerNode(Node):
                     self.end_headers()
                     self.wfile.write(body)
                     return
-                if self.path == '/':
+                if path == '/api/diag':
+                    body = json.dumps(
+                        node.state.diag_state_snapshot(), ensure_ascii=False
+                    ).encode('utf-8')
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if path == '/':
                     self.path = '/index.html'
+                elif path in ('/diag', '/diag/'):
+                    self.path = '/wheel_diag.html'
                 return super().do_GET()
 
             def do_POST(self):
+                path = self.path.split('?', 1)[0]
                 length = int(self.headers.get('Content-Length', '0'))
                 raw = self.rfile.read(length) if length > 0 else b'{}'
                 try:
@@ -386,23 +521,50 @@ class WebVisualizerNode(Node):
                     self.end_headers()
                     return
 
-                if self.path == '/api/reset':
+                if path == '/api/reset':
                     node.state.reset_pose()
-                elif self.path == '/api/imu_zero':
+                elif path == '/api/imu_zero':
                     node.reset_yaw_pub.publish(Empty())
-                elif self.path == '/api/mode':
+                elif path == '/api/mode':
                     if 'field_centric' in data:
                         enabled = bool(data['field_centric'])
                         node.state.set_field_centric(enabled)
                         msg = Bool()
                         msg.data = enabled
                         node.set_fc_pub.publish(msg)
+                    if 'heading_hold' in data:
+                        enabled = bool(data['heading_hold'])
+                        node.state.set_heading_hold(enabled)
+                        msg = Bool()
+                        msg.data = enabled
+                        node.set_hh_pub.publish(msg)
                     if 'imu_sign' in data:
                         sign = -1.0 if float(data['imu_sign']) < 0.0 else 1.0
                         node.state.set_imu_sign(sign)
                         msg = Float64()
                         msg.data = sign
                         node.set_yaw_sign_pub.publish(msg)
+                elif path == '/api/diag/enter':
+                    node._publish_diag_cmd({'action': 'enter'})
+                elif path == '/api/diag/exit':
+                    node._publish_diag_cmd({'action': 'exit'})
+                elif path in ('/api/stop', '/api/diag/stop'):
+                    node._publish_diag_cmd({'action': 'stop'})
+                elif path in ('/api/pwm', '/api/diag/pwm'):
+                    node._publish_diag_cmd({'action': 'pwm', 'value': data.get('value', 0.0)})
+                elif path in ('/api/vel', '/api/diag/vel'):
+                    node._publish_diag_cmd({'action': 'vel', 'value': data.get('value', 0.0)})
+                elif path in ('/api/enabled', '/api/diag/enabled'):
+                    node._publish_diag_cmd({'action': 'enabled', 'enabled': data.get('enabled', [])})
+                elif path in ('/api/pid', '/api/diag/pid'):
+                    node._publish_diag_cmd({
+                        'action': 'pid',
+                        'p': data.get('p', 40.711),
+                        'i': data.get('i', 4138.3),
+                        'd': data.get('d', 0.0),
+                    })
+                elif path in ('/api/clear', '/api/diag/clear'):
+                    node._publish_diag_cmd({'action': 'clear'})
                 else:
                     self.send_response(404)
                     self.end_headers()

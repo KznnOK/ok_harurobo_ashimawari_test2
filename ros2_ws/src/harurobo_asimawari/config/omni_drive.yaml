@@ -16,6 +16,7 @@ field_teleop_node:
     use_field_centric: true
     max_linear_vel_mps: 1.0     # 最大並進速度 [m/s]
     max_angular_vel_radps: 2.0  # 最大旋回角速度 [rad/s]
+    control_rate_hz: 50.0       # 角度制御・/cmd_vel 配信周期 [Hz]
 
     joy_topic: "/joy"
     yaw_rad_topic: "/imu/yaw_rad"
@@ -29,8 +30,25 @@ field_teleop_node:
     invert_y: false
     invert_omega: false
     deadzone: 0.1               # スティックの微小ブレを無視する閾値 (0.0~1.0)
-    estop_button: -1            # 押している間 0 速度にする非常停止ボタン (-1 で無効)
-    reset_yaw_button: -1        # 押した瞬間に IMU へ 'z' を送り正面(0度)リセットするボタン (-1 で無効)
+
+    # 低速モード (R1 を押している間だけ slow_scale 倍)
+    slow_button: 5              # DualShock 4: R1
+    slow_scale: 0.3             # 低速時の速度倍率
+
+    # 90° 自動旋回 (十字キー左: 反時計 +90°, 十字キー右: 時計 -90°)
+    dpad_turn_axis: 6           # DualShock 4: 十字キー左右 (+1.0=左, -1.0=右)
+    invert_dpad_turn: false     # もし左右が逆なら true にする
+
+    # IMU 正面(0度)リセットボタン (-1 で無効、Web GUI からは常に操作可能)
+    reset_yaw_button: -1
+
+    # ヘディングホールド & 90° 旋回の角度制御 (Khadas 側 PD 制御)
+    heading_hold_enabled: true  # 旋回スティック無操作時に IMU ヨー角で向きを自動維持
+    kp_yaw: 3.0                 # 角度偏差 [rad] -> 旋回角速度 [rad/s] の比例ゲイン
+    kd_yaw: 0.1                 # 測定ヨー角の微分ゲイン (行き過ぎ抑制)
+    max_yaw_rate_radps: 1.5     # 自動旋回・向き補正の最大角速度 [rad/s]
+    heading_deadband_deg: 1.5   # この角度未満のズレは無視 (静止時の微振動防止)
+    turn_90_tolerance_deg: 2.0  # 90° 旋回完了とみなす許容誤差 [deg]
 
 omni_drive_node:
   ros__parameters:
@@ -73,3 +91,18 @@ web_visualizer_node:
     axis_x: 1
     axis_y: 0
     axis_omega: 2
+
+wheel_diag_node:
+  ros__parameters:
+    # 4輪同時 PWM / 速度制御 診断 Web アプリ (単体起動用: omni_drive_node / can_gui と同時起動不可)
+    can_interface: "socketcan"
+    can_channel: "can0"
+    http_host: "0.0.0.0"      # WSL2 なら http://localhost:8766、Khadas なら http://<IP>:8766
+    http_port: 8766
+    motor_ids: [0x050, 0x051, 0x052, 0x053]
+    motor_rot_dirs: [0, 0, 0, 0]
+    vel_pid_p: [40.711, 40.711, 40.711, 40.711]
+    vel_pid_i: [4138.3, 4138.3, 4138.3, 4138.3]
+    vel_pid_d: [0.0, 0.0, 0.0, 0.0]
+    ff_vel_gain: [0.0, 0.0, 0.0, 0.0]
+    ff_acc_gain: [0.0, 0.0, 0.0, 0.0]

@@ -34,6 +34,7 @@ setup(
             'field_teleop_node = harurobo_asimawari.field_teleop_node:main',
             'omni_drive_node = harurobo_asimawari.omni_drive_node:main',
             'web_visualizer_node = harurobo_asimawari.web_visualizer_node:main',
+            'wheel_diag_node = harurobo_asimawari.wheel_diag_node:main',
         ],
     },
 )

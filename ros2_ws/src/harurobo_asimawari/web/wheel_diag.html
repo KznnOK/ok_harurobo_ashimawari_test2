@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>4輪同時比較 診断ツール | harurobo_asimawari</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1220;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --w0: #38bdf8;
+      --w1: #34d399;
+      --w2: #f97316;
+      --w3: #c084fc;
+      --goal: #facc15;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+    header {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      background: #111827;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      overflow-x: auto;
+    }
+    @media (max-width: 900px) {
+      header { flex-wrap: wrap; }
+    }
+    .title-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: 6px;
+      min-width: 0;
+      flex-shrink: 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    #badge-mode { min-width: 126px; }
+    #badge-hz { min-width: 86px; }
+    #badge-spread { min-width: 146px; }
+    #badge-conn { min-width: 68px; }
+    .badge.mode-stop { background: #334155; color: #f8fafc; }
+    .badge.mode-pwm { background: #7c2d12; border-color: #f97316; color: #ffedd5; }
+    .badge.mode-vel { background: #14532d; border-color: #22c55e; color: #dcfce7; }
+    .badge.warn { background: #78350f; border-color: #f59e0b; color: #fef3c7; }
+    .badge.err { background: #7f1d1d; border-color: #ef4444; color: #fee2e2; }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #334155;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background 0.12s, transform 0.05s;
+    }
+    button:hover { background: #475569; }
+    button:active { transform: translateY(1px); }
+    .btn-stop {
+      background: var(--danger);
+      border-color: #f87171;
+      color: #fff;
+      font-size: 13px;
+      padding: 6px 14px;
+      letter-spacing: 0.02em;
+    }
+    .btn-stop:hover { background: var(--danger-hover); }
+    .btn-primary {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-pwm {
+      background: #c2410c;
+      border-color: #fb923c;
+      color: #fff;
+    }
+    .btn-pwm:hover { background: #9a3412; }
+    .btn-vel {
+      background: #15803d;
+      border-color: #4ade80;
+      color: #fff;
+    }
+    .btn-vel:hover { background: #166534; }
+    a.nav-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    a.nav-link:hover { background: #334155; }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(360px, 1fr);
+      gap: 12px;
+      padding: 12px 16px 20px;
+    }
+    @media (max-width: 1080px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .legend-val {
+      display: inline-block;
+      min-width: 44px;
+      text-align: right;
+    }
+    .swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      display: inline-block;
+    }
+    .swatch.dashed {
+      height: 0;
+      border-top: 2px dashed var(--goal);
+      border-radius: 0;
+    }
+    .chart-wrap {
+      width: 100%;
+      height: 250px;
+      background: var(--panel-2);
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      overflow: hidden;
+      position: relative;
+    }
+    .chart-wrap.pos-chart { height: 210px; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .control-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 0;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    input[type="number"] {
+      width: 82px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      text-align: right;
+    }
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .preset-row button {
+      flex: 1;
+      min-width: 52px;
+      padding: 5px 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+      margin-top: 6px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      padding: 6px 5px;
+      border-bottom: 1px solid #293548;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+    }
+    th:first-child, td:first-child { text-align: center; width: 34px; }
+    th:nth-child(2), td:nth-child(2) { text-align: left; }
+    .wheel-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .diff-bad { color: #fca5a5; font-weight: 700; }
+    .diff-ok { color: #86efac; }
+    .pid-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr) auto;
+      gap: 8px;
+      align-items: end;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field label {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .field input { width: 100%; }
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+    }
+    .guide-list {
+      margin: 4px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+      line-height: 1.6;
+      font-size: 12px;
+    }
+    .guide-list strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-group">
+      <a href="/" class="nav-link">← 2D ビジュアライザ</a>
+      <h1>4輪同時比較 診断ツール</h1>
+      <span id="badge-mode" class="badge mode-stop">MODE: STOP</span>
+      <span id="badge-hz" class="badge">Poll: -- Hz</span>
+      <span id="badge-spread" class="badge">4輪差: --</span>
+      <span id="badge-conn" class="badge">接続待機中</span>
+    </div>
+    <div class="header-actions">
+      <button id="btn-toggle-diag" class="btn-vel" type="button" style="display:none;">診断モード開始</button>
+      <button id="btn-clear" type="button">グラフクリア</button>
+      <button id="btn-stop" class="btn-stop" type="button">全輪停止 (Esc / Space)</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="col">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">4輪同時 エンコーダー速度 [rps]</div>
+          <div id="legend-vel" class="legend"></div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="canvas-vel"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">4輪同時 エンコーダー位置 [deg]</div>
+          <div id="legend-pos" class="legend"></div>
+        </div>
+        <div class="chart-wrap pos-chart">
+          <canvas id="canvas-pos"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">切り分けの見方（ジャッキアップして確認）</div>
+        <ul class="guide-list">
+          <li><strong>Step 1: PWM 直出し</strong>（例: <code>+300</code> や <code>+400</code>）で 4 輪の速度が 10% 以上バラつく → モーター個体差・ギヤ/軸の渋さ・配線抵抗など<strong>ハードウェア要因</strong>の可能性が高いです。</li>
+          <li><strong>Step 2: 速度制御</strong>（例: <code>+1.0 rps</code> や <code>+1.5 rps</code>）で PWM 時の差が吸収されて 4 本が黄色破線（目標）に揃えば、実走行では PID が差を打ち消せます。</li>
+          <li><strong>速度制御でも 1 輪だけズレる / 振動する</strong> → その輪の PID ゲイン不足、エンコーダー配線、または <code>motor_rot_dirs</code>（回転方向）を確認してください。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="col">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">1. PWM 直出し（4輪同時・PID なし）</div>
+          <span class="hint" style="margin:0;">範囲: -600 ～ +600</span>
+        </div>
+        <div class="control-row">
+          <input id="pwm-slider" type="range" min="-600" max="600" step="10" value="300" />
+          <input id="pwm-input" type="number" min="-1000" max="1000" step="10" value="300" />
+          <button id="btn-send-pwm" class="btn-pwm" type="button">PWM送信</button>
+        </div>
+        <div class="preset-row">
+          <button type="button" data-pwm="-400">-400</button>
+          <button type="button" data-pwm="-300">-300</button>
+          <button type="button" data-pwm="0">0</button>
+          <button type="button" data-pwm="300">+300</button>
+          <button type="button" data-pwm="400">+400</button>
+        </div>
+        <div class="hint">※ ハード差（摩擦・モーター個体差）を調べるテスト。最初は <code>+300</code> 程度で様子を見てください。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">2. 速度制御（4輪同時・ESP32 PID 有効）</div>
+          <span class="hint" style="margin:0;">範囲: -3.0 ～ +3.0 rps</span>
+        </div>
+        <div class="control-row">
+          <input id="vel-slider" type="range" min="-3.0" max="3.0" step="0.1" value="1.0" />
+          <input id="vel-input" type="number" min="-5.0" max="5.0" step="0.1" value="1.0" />
+          <button id="btn-send-vel" class="btn-vel" type="button">速度送信</button>
+        </div>
+        <div class="preset-row">
+          <button type="button" data-vel="-1.5">-1.5</button>
+          <button type="button" data-vel="-1.0">-1.0</button>
+          <button type="button" data-vel="0.0">0.0</button>
+          <button type="button" data-vel="1.0">+1.0</button>
+          <button type="button" data-vel="1.5">+1.5</button>
+          <button type="button" data-vel="2.0">+2.0</button>
+        </div>
+        <div class="hint">※ 4 輪すべてに同じ目標速度 [rps] を送り、PID で速度が揃うかを確認します。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">3. 4輪リアルタイム比較表</div>
+          <button id="btn-enable-all" type="button" style="padding:3px 8px;font-size:11px;">全輪ON</button>
+        </div>
+        <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>有効</th>
+              <th>車輪</th>
+              <th>速度</th>
+              <th>平均</th>
+              <th>平均差</th>
+              <th>位置°</th>
+              <th>OK/Miss</th>
+            </tr>
+          </thead>
+          <tbody id="wheel-tbody"></tbody>
+        </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">4. 速度 PID ゲイン（4輪共通）</div>
+        </div>
+        <div class="pid-grid">
+          <div class="field">
+            <label for="pid-p">P ゲイン</label>
+            <input id="pid-p" type="number" step="0.1" value="40.711" />
+          </div>
+          <div class="field">
+            <label for="pid-i">I ゲイン</label>
+            <input id="pid-i" type="number" step="1.0" value="4138.3" />
+          </div>
+          <div class="field">
+            <label for="pid-d">D ゲイン</label>
+            <input id="pid-d" type="number" step="0.01" value="0.0" />
+          </div>
+          <button id="btn-apply-pid" class="btn-primary" type="button">反映</button>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <span id="status-msg">ステータス取得中...</span>
+        <span class="hint" style="margin:0;">ショートカット: <code>Esc</code> / <code>Space</code> で即停止</span>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const WHEEL_LABELS = ['FL 左前', 'RL 左後', 'RR 右後', 'FR 右前'];
+    const WHEEL_COLORS = ['#38bdf8', '#34d399', '#f97316', '#c084fc'];
+    const GOAL_COLOR = '#facc15';
+
+    let latestState = null;
+    let pidInitialized = false;
+    let tableInitialized = false;
+    let enabledDraft = [true, true, true, true];
+
+    const elMode = document.getElementById('badge-mode');
+    const elHz = document.getElementById('badge-hz');
+    const elSpread = document.getElementById('badge-spread');
+    const elConn = document.getElementById('badge-conn');
+    const elToggleDiag = document.getElementById('btn-toggle-diag');
+    const elStatus = document.getElementById('status-msg');
+    const elTbody = document.getElementById('wheel-tbody');
+    const elLegendVel = document.getElementById('legend-vel');
+    const elLegendPos = document.getElementById('legend-pos');
+
+    const pwmSlider = document.getElementById('pwm-slider');
+    const pwmInput = document.getElementById('pwm-input');
+    const velSlider = document.getElementById('vel-slider');
+    const velInput = document.getElementById('vel-input');
+
+    const pidP = document.getElementById('pid-p');
+    const pidI = document.getElementById('pid-i');
+    const pidD = document.getElementById('pid-d');
+
+    const canvasVel = document.getElementById('canvas-vel');
+    const canvasPos = document.getElementById('canvas-pos');
+
+    async function postJson(path, body = {}) {
+      try {
+        const res = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          elStatus.textContent = `送信失敗 (${path}): HTTP ${res.status}`;
+        }
+      } catch (err) {
+        elStatus.textContent = `通信エラー (${path}): ${err}`;
+      }
+    }
+
+    function sendStop() { postJson('/api/stop'); }
+    function sendPwm(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return;
+      pwmInput.value = String(num);
+      pwmSlider.value = String(Math.max(-600, Math.min(600, num)));
+      postJson('/api/pwm', { value: num });
+    }
+    function sendVel(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return;
+      velInput.value = num.toFixed(2);
+      velSlider.value = String(Math.max(-3.0, Math.min(3.0, num)));
+      postJson('/api/vel', { value: num });
+    }
+
+    document.getElementById('btn-stop').addEventListener('click', sendStop);
+    document.getElementById('btn-clear').addEventListener('click', () => postJson('/api/clear'));
+    elToggleDiag.addEventListener('click', () => {
+      const isDiag = latestState && latestState.diag_active === true;
+      postJson(isDiag ? '/api/diag/exit' : '/api/diag/enter');
+    });
+    document.getElementById('btn-send-pwm').addEventListener('click', () => sendPwm(pwmInput.value));
+    document.getElementById('btn-send-vel').addEventListener('click', () => sendVel(velInput.value));
+
+    pwmSlider.addEventListener('input', () => { pwmInput.value = pwmSlider.value; });
+    pwmInput.addEventListener('change', () => {
+      const v = Number(pwmInput.value);
+      if (Number.isFinite(v)) pwmSlider.value = String(Math.max(-600, Math.min(600, v)));
+    });
+    velSlider.addEventListener('input', () => { velInput.value = Number(velSlider.value).toFixed(2); });
+    velInput.addEventListener('change', () => {
+      const v = Number(velInput.value);
+      if (Number.isFinite(v)) velSlider.value = String(Math.max(-3.0, Math.min(3.0, v)));
+    });
+
+    document.querySelectorAll('[data-pwm]').forEach((btn) => {
+      btn.addEventListener('click', () => sendPwm(btn.getAttribute('data-pwm')));
+    });
+    document.querySelectorAll('[data-vel]').forEach((btn) => {
+      btn.addEventListener('click', () => sendVel(btn.getAttribute('data-vel')));
+    });
+
+    document.getElementById('btn-apply-pid').addEventListener('click', () => {
+      postJson('/api/pid', {
+        p: Number(pidP.value),
+        i: Number(pidI.value),
+        d: Number(pidD.value),
+      });
+    });
+
+    document.getElementById('btn-enable-all').addEventListener('click', () => {
+      const n = latestState ? latestState.motor_ids.length : 4;
+      enabledDraft = Array(n).fill(true);
+      postJson('/api/enabled', { enabled: enabledDraft });
+    });
+
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        sendStop();
+        return;
+      }
+      if (ev.code === 'Space') {
+        const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
+        if (tag !== 'input' && tag !== 'textarea') {
+          ev.preventDefault();
+          sendStop();
+        }
+      }
+    });
+
+    function fmtNum(v, digits = 3, signed = false) {
+      if (v === null || v === undefined || !Number.isFinite(v)) return '--';
+      const s = v.toFixed(digits);
+      return (signed && v > 0) ? `+${s}` : s;
+    }
+
+    function ensureTableRows(motorIds) {
+      if (tableInitialized && elTbody.children.length === motorIds.length) return;
+      elTbody.innerHTML = '';
+      motorIds.forEach((mid, i) => {
+        const tr = document.createElement('tr');
+        const label = WHEEL_LABELS[i] || `Motor ${i}`;
+        const color = WHEEL_COLORS[i % WHEEL_COLORS.length];
+        tr.innerHTML = `
+          <td><input type="checkbox" id="chk-en-${i}" checked /></td>
+          <td><span class="wheel-tag"><span class="swatch" style="background:${color}"></span>${label} <span class="mono" style="color:var(--muted)">(${mid})</span></span></td>
+          <td id="cell-vel-${i}" class="mono">--</td>
+          <td id="cell-avg-${i}" class="mono">--</td>
+          <td id="cell-diff-${i}" class="mono">--</td>
+          <td id="cell-pos-${i}" class="mono">--</td>
+          <td id="cell-rx-${i}" class="mono" style="color:var(--muted)">0 / 0</td>
+        `;
+        elTbody.appendChild(tr);
+
+        const chk = tr.querySelector(`#chk-en-${i}`);
+        chk.addEventListener('change', () => {
+          enabledDraft[i] = chk.checked;
+          postJson('/api/enabled', { enabled: enabledDraft });
+        });
+      });
+      tableInitialized = true;
+    }
+
+    function updateUi(data) {
+      latestState = data;
+      const n = data.motor_ids.length;
+      ensureTableRows(data.motor_ids);
+
+      const hasUnifiedMode = (data.diag_active !== undefined);
+      const isDiagActive = hasUnifiedMode ? Boolean(data.diag_active) : true;
+      if (hasUnifiedMode) {
+        elToggleDiag.style.display = 'inline-block';
+        if (isDiagActive) {
+          elToggleDiag.textContent = '通常操縦へ戻す';
+          elToggleDiag.className = 'btn-primary';
+        } else {
+          elToggleDiag.textContent = '診断モード開始（4輪読出ON）';
+          elToggleDiag.className = 'btn-vel';
+        }
+      } else {
+        elToggleDiag.style.display = 'none';
+      }
+
+      // Mode badge
+      elMode.classList.remove('mode-stop', 'mode-pwm', 'mode-vel', 'warn');
+      if (!isDiagActive) {
+        elMode.classList.add('warn');
+        elMode.textContent = '通常操縦中（診断待機）';
+      } else if (data.mode === 'pwm') {
+        elMode.classList.add('mode-pwm');
+        elMode.textContent = `MODE: PWM (${fmtNum(data.target_pwm, 0, true)})`;
+      } else if (data.mode === 'vel') {
+        elMode.classList.add('mode-vel');
+        elMode.textContent = `MODE: VEL (${fmtNum(data.target_vel, 2, true)} rps)`;
+      } else {
+        elMode.classList.add('mode-stop');
+        elMode.textContent = 'MODE: STOP';
+      }
+
+      elHz.textContent = `Poll: ${fmtNum(data.poll_hz, 1)} Hz`;
+
+      elSpread.classList.remove('warn', 'err');
+      if (data.spread_rps !== null && data.spread_rps !== undefined) {
+        const pct = (data.spread_pct !== null && data.spread_pct !== undefined)
+          ? ` (${data.spread_pct.toFixed(1)}%)`
+          : '';
+        elSpread.textContent = `4輪差: ${data.spread_rps.toFixed(3)} rps${pct}`;
+        if (data.spread_pct !== null && data.spread_pct >= 15) {
+          elSpread.classList.add('err');
+        } else if (data.spread_pct !== null && data.spread_pct >= 8) {
+          elSpread.classList.add('warn');
+        }
+      } else {
+        elSpread.textContent = '4輪差: --';
+      }
+
+      elConn.classList.remove('err', 'warn');
+      if (data.driver_connected === false) {
+        elConn.classList.add('warn');
+        elConn.textContent = 'ドライバ待機中';
+      } else {
+        elConn.textContent = '接続中';
+      }
+      elStatus.textContent = data.status_message || '';
+
+      if (!pidInitialized && data.pid && data.pid.p && data.pid.p.length > 0) {
+        pidP.value = String(data.pid.p[0]);
+        pidI.value = String(data.pid.i[0]);
+        pidD.value = String(data.pid.d[0]);
+        pidInitialized = true;
+      }
+
+      // Active mean for diff column
+      const activeAvgs = [];
+      for (let i = 0; i < n; i++) {
+        if (data.enabled[i] && data.avg_vel_rps[i] !== null) {
+          activeAvgs.push(data.avg_vel_rps[i]);
+        }
+      }
+      const meanAvg = activeAvgs.length > 0
+        ? activeAvgs.reduce((a, b) => a + b, 0) / activeAvgs.length
+        : null;
+
+      enabledDraft = data.enabled.slice();
+      for (let i = 0; i < n; i++) {
+        const chk = document.getElementById(`chk-en-${i}`);
+        if (chk) chk.checked = Boolean(data.enabled[i]);
+
+        document.getElementById(`cell-vel-${i}`).textContent = fmtNum(data.vel_rps[i], 3, true);
+        document.getElementById(`cell-avg-${i}`).textContent = fmtNum(data.avg_vel_rps[i], 3, true);
+
+        const diffCell = document.getElementById(`cell-diff-${i}`);
+        if (meanAvg !== null && data.avg_vel_rps[i] !== null && data.enabled[i]) {
+          const diff = data.avg_vel_rps[i] - meanAvg;
+          diffCell.textContent = fmtNum(diff, 3, true);
+          diffCell.className = 'mono ' + (Math.abs(diff) > 0.08 ? 'diff-bad' : 'diff-ok');
+        } else {
+          diffCell.textContent = '--';
+          diffCell.className = 'mono';
+        }
+
+        document.getElementById(`cell-pos-${i}`).textContent = fmtNum(data.pos_deg[i], 1, true);
+        document.getElementById(`cell-rx-${i}`).textContent = `${data.rx_ok[i]}/${data.rx_miss[i]}`;
+      }
+
+      // Legends
+      const velLegendParts = data.motor_ids.map((mid, i) => {
+        const color = WHEEL_COLORS[i % WHEEL_COLORS.length];
+        const label = WHEEL_LABELS[i] || mid;
+        return `<span class="legend-item"><span class="swatch" style="background:${color}"></span>${label}:<span class="mono legend-val">${fmtNum(data.vel_rps[i], 2, true)}</span></span>`;
+      });
+      velLegendParts.push(
+        `<span class="legend-item"><span class="swatch dashed"></span>目標</span>`
+      );
+      elLegendVel.innerHTML = velLegendParts.join('');
+
+      elLegendPos.innerHTML = data.motor_ids.map((mid, i) => {
+        const color = WHEEL_COLORS[i % WHEEL_COLORS.length];
+        const label = WHEEL_LABELS[i] || mid;
+        return `<span class="legend-item"><span class="swatch" style="background:${color}"></span>${label}:<span class="mono legend-val">${fmtNum(data.pos_deg[i], 1, true)}°</span></span>`;
+      }).join('');
+
+      drawChart(canvasVel, data.history, 'vel', {
+        unit: 'rps',
+        minSpan: 1.0,
+        symmetric: true,
+        showGoal: true,
+        decimals: 2,
+      });
+      drawChart(canvasPos, data.history, 'pos', {
+        unit: 'deg',
+        minSpan: 90.0,
+        symmetric: false,
+        showGoal: false,
+        decimals: 0,
+      });
+    }
+
+    function drawChart(canvas, history, key, opts) {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(100, Math.floor(rect.width));
+      const h = Math.max(100, Math.floor(rect.height));
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      ctx.fillStyle = '#0b1220';
+      ctx.fillRect(0, 0, w, h);
+
+      const pad = { left: 56, right: 14, top: 12, bottom: 24 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      if (!history || history.length < 2) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('データ待機中... (CAN からエンコーダー値を取得しています)', w / 2, h / 2);
+        ctx.restore();
+        return;
+      }
+
+      let yMin = Infinity;
+      let yMax = -Infinity;
+      for (const sample of history) {
+        const arr = sample[key] || [];
+        for (const v of arr) {
+          if (v !== null && Number.isFinite(v)) {
+            if (v < yMin) yMin = v;
+            if (v > yMax) yMax = v;
+          }
+        }
+        if (opts.showGoal && sample.goal_vel !== null && Number.isFinite(sample.goal_vel)) {
+          if (sample.goal_vel < yMin) yMin = sample.goal_vel;
+          if (sample.goal_vel > yMax) yMax = sample.goal_vel;
+        }
+      }
+
+      if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+        yMin = -opts.minSpan;
+        yMax = opts.minSpan;
+      } else if (opts.symmetric) {
+        const bound = Math.max(opts.minSpan, Math.abs(yMin), Math.abs(yMax)) * 1.15;
+        yMin = -bound;
+        yMax = bound;
+      } else {
+        const span = Math.max(opts.minSpan, yMax - yMin);
+        const mid = (yMin + yMax) / 2;
+        yMin = mid - span * 0.6;
+        yMax = mid + span * 0.6;
+      }
+
+      const tMin = history[0].t;
+      const tMax = history[history.length - 1].t;
+      const tSpan = Math.max(0.5, tMax - tMin);
+
+      const xOf = (t) => pad.left + ((t - tMin) / tSpan) * plotW;
+      const yOf = (v) => pad.top + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+
+      // Grid Y
+      const yTicks = 4;
+      ctx.font = '11px ui-monospace, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (let k = 0; k <= yTicks; k++) {
+        const frac = k / yTicks;
+        const val = yMax - frac * (yMax - yMin);
+        const y = pad.top + frac * plotH;
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(pad.left + plotW, y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(val.toFixed(opts.decimals), pad.left - 6, y);
+      }
+
+      // Zero line
+      if (yMin < 0 && yMax > 0) {
+        const y0 = yOf(0);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y0);
+        ctx.lineTo(pad.left + plotW, y0);
+        ctx.stroke();
+      }
+
+      // X axis labels
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`${tMin.toFixed(1)}s`, pad.left, pad.top + plotH + 6);
+      ctx.textAlign = 'right';
+      ctx.fillText(`${tMax.toFixed(1)}s (${tSpan.toFixed(1)}s幅)`, pad.left + plotW, pad.top + plotH + 6);
+
+      // Goal dashed line
+      if (opts.showGoal) {
+        ctx.save();
+        ctx.strokeStyle = GOAL_COLOR;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        let started = false;
+        for (const s of history) {
+          if (s.goal_vel === null || !Number.isFinite(s.goal_vel)) {
+            started = false;
+            continue;
+          }
+          const x = xOf(s.t);
+          const y = yOf(s.goal_vel);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4 wheels lines
+      const numWheels = (history[0][key] || []).length;
+      for (let i = 0; i < numWheels; i++) {
+        ctx.strokeStyle = WHEEL_COLORS[i % WHEEL_COLORS.length];
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        let started = false;
+        for (const s of history) {
+          const v = s[key] ? s[key][i] : null;
+          if (v === null || v === undefined || !Number.isFinite(v)) {
+            started = false;
+            continue;
+          }
+          const x = xOf(s.t);
+          const y = yOf(v);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    async function pollLoop() {
+      try {
+        const res = await fetch('/api/diag', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          updateUi(data);
+        } else {
+          elConn.classList.add('err');
+          elConn.textContent = `HTTP ${res.status}`;
+        }
+      } catch (err) {
+        elConn.classList.add('err');
+        elConn.textContent = '切断';
+      }
+      setTimeout(pollLoop, 60);
+    }
+
+    pollLoop();
+  </script>
+</body>
+</html>

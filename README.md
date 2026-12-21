@@ -210,30 +210,45 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-### 起動手順
+### 起動手順（実機接続時）
+
+#### かんたん起動（スクリプト使用）
+
+1. **WSL2 を使う場合のみ：Windows PowerShell で USB 機器を一括アタッチ**
+   ※ 初回のみ、未共有（`Not shared`）の機器を管理者 PowerShell で `usbipd bind --busid <番号>` してください（2回目以降は不要）。Khadas に直接繋ぐ場合もこの手順は不要です。
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "\\wsl.localhost\Ubuntu-22.04\home\ubuntu\robocon\harurobo2026_asimawari\scripts\attach_wsl_usb.ps1"
+   ```
+2. **WSL2 / Khadas ターミナルで一括起動**（`can0` 立ち上げ・IMU/コントローラー検出・ROS 2 起動を自動実行）
+   ```bash
+   ~/robocon/harurobo2026_asimawari/scripts/start_real.sh
+   ```
+3. **ブラウザを開く**
+   - **2D ビジュアライザ（通常操縦・ヘディングホールド ON/OFF）**：`http://localhost:8765/`
+   - **4輪同時診断ツール（PWM / 速度制御・エンコーダー同時比較）**：`http://localhost:8765/diag`（2D ビジュアライザ右上のリンクからも遷移可能）
+   - Khadas へ移行後は `localhost` を `<KhadasのIP>` に置き換えます。
+
+#### 手動で 1 ステップずつ起動する場合
 
 1. **CAN インターフェース（`can0`）の立ち上げ**
    ```bash
-   sudo ip link set can0 down
+   sudo ip link set can0 down 2>/dev/null
    sudo ip link set can0 type can bitrate 1000000
    sudo ip link set can0 txqueuelen 1000
    sudo ip link set can0 up
    ```
-2. **全ノード一括起動（IMU あり + 2D Web GUI あり）**
+2. **全ノード一括起動（IMU あり + Web GUI あり）**
    ```bash
    cd ~/robocon/harurobo2026_asimawari/ros2_ws
    source /opt/ros/humble/setup.bash
    source install/setup.bash
    ros2 launch harurobo_asimawari omni_drive.launch.py imu_port:=/dev/ttyACM0
    ```
-3. **ブラウザで 2D ビジュアライザを開く**
-   - ローカル（WSL2 / PC）：`http://localhost:8765`
-   - Khadas へ移行後：`http://<KhadasのIP>:8765`
 
-#### Launch 引数の例
-- IMU なしでコントローラーのみ試す：`ros2 launch harurobo_asimawari omni_drive.launch.py use_imu:=false`
-- Web GUI を無効にする：`ros2 launch harurobo_asimawari omni_drive.launch.py use_web_gui:=false`
-- 実機 CAN なしで仮想ドライラン：`ros2 launch harurobo_asimawari omni_drive.launch.py can_interface:=virtual use_joy:=false use_imu:=false`
+#### Launch 引数の例（`start_real.sh` の後ろにそのまま渡せます）
+- IMU なしでコントローラーのみ試す：`./scripts/start_real.sh use_imu:=false`
+- Web GUI を無効にする：`./scripts/start_real.sh use_web_gui:=false`
+- 実機 CAN なしで画面だけ確認する：`./scripts/start_real.sh can_interface:=virtual use_joy:=false use_imu:=false`
 
 ---
 

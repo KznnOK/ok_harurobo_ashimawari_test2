@@ -1,10 +1,15 @@
+import json
 import math
 import struct
+import threading
+import time
 import unittest
+import urllib.request
 
 import can
 from geometry_msgs.msg import Twist
 from harurobo_asimawari.field_teleop_node import FieldTeleopNode
+from harurobo_asimawari.heading_controller import HeadingController, wrap_rad
 from harurobo_asimawari.imu_serial_node import parse_imu_csv_line
 from harurobo_asimawari.omni_drive_node import OmniDriveNode
 from harurobo_asimawari.omni_kinematics import (
@@ -13,7 +18,8 @@ from harurobo_asimawari.omni_kinematics import (
     forward_kinematics_x_omni_rps,
     OmniKinematics,
 )
-from harurobo_asimawari.web_visualizer_node import VisualizerState
+from harurobo_asimawari.web_visualizer_node import VisualizerState, WebVisualizerNode
+from harurobo_asimawari.wheel_diag_node import CanDiagWorker, WheelDiagNode, WheelDiagState
 import rclpy
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Float64
@@ -160,6 +166,117 @@ class TestOmniDrive(unittest.TestCase):
         self.assertTrue(math.isclose(snap['pose']['yaw_deg'], 90.0, abs_tol=0.1))
         self.assertTrue(math.isclose(snap['vel']['vx'], 0.6, abs_tol=1e-3))
 
+    def test_heading_controller_hold_and_turn_90(self):
+        ctrl = HeadingController(
+            kp_yaw=3.0,
+            kd_yaw=0.0,
+            max_yaw_rate_radps=1.5,
+            deadband_deg=1.5,
+            turn_90_tolerance_deg=2.0,
+            heading_hold_enabled=True,
+        )
+
+        # 初回同期: 0° なら出力 0
+        self.assertEqual(ctrl.compute_omega(0.0, 0.0, 0.02), 0.0)
+
+        # 不感帯以内 (1.0°) なら 0、外乱で -10° ズレたら正の補正角速度
+        self.assertEqual(ctrl.compute_omega(0.0, math.radians(1.0), 0.02), 0.0)
+        omega_corr = ctrl.compute_omega(0.0, math.radians(-10.0), 0.02)
+        self.assertGreater(omega_corr, 0.0)
+        self.assertLessEqual(omega_corr, 1.5)
+
+        # 十字キー左 (+90°): 反時計回り (+omega) に回り、90° 到達で完了
+        self.assertTrue(ctrl.command_turn_90(+1, math.radians(0.0)))
+        self.assertTrue(ctrl.is_turning_90)
+        omega_turn = ctrl.compute_omega(0.0, math.radians(10.0), 0.02)
+        self.assertGreater(omega_turn, 0.0)
+        self.assertEqual(ctrl.compute_omega(0.0, math.radians(89.0), 0.02), 0.0)
+        self.assertFalse(ctrl.is_turning_90)
+
+        # 360° 境界またぎ (+170° から +90° -> -100° へ最短経路で +omega)
+        self.assertTrue(ctrl.command_turn_90(+1, math.radians(170.0)))
+        self.assertTrue(math.isclose(ctrl.target_yaw_rad, math.radians(-100.0), abs_tol=1e-6))
+        self.assertGreater(ctrl.compute_omega(0.0, math.radians(170.0), 0.02), 0.0)
+
+        # 手動旋回入力で 90° 旋回が即キャンセルされる
+        omega_manual = ctrl.compute_omega(-0.8, math.radians(175.0), 0.02)
+        self.assertEqual(omega_manual, -0.8)
+        self.assertFalse(ctrl.is_turning_90)
+        self.assertTrue(math.isclose(ctrl.target_yaw_rad, math.radians(175.0), abs_tol=1e-6))
+
+        # 連打 (+90° × 2 = 180°) と IMU ゼロリセット同期
+        self.assertTrue(ctrl.command_turn_90(+1, math.radians(0.0)))
+        self.assertTrue(ctrl.command_turn_90(+1, math.radians(5.0)))
+        self.assertTrue(math.isclose(abs(wrap_rad(ctrl.target_yaw_rad)), math.pi, abs_tol=1e-6))
+        ctrl.reset_for_imu_zero()
+        self.assertFalse(ctrl.is_turning_90)
+        self.assertEqual(ctrl.target_yaw_rad, 0.0)
+
+    def test_field_teleop_slow_mode_and_dpad_turn90(self):
+        rclpy.init()
+        teleop = None
+        try:
+            teleop = FieldTeleopNode()
+            published = []
+            teleop.cmd_vel_pub.publish = published.append
+
+            yaw_msg = Float64()
+            yaw_msg.data = 0.0
+            teleop.yaw_callback(yaw_msg)
+
+            # 通常前進: vx = 1.0
+            joy_normal = Joy()
+            joy_normal.axes = [0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+            joy_normal.buttons = [0] * 14
+            teleop.joy_callback(joy_normal)
+            self.assertTrue(math.isclose(published[-1].linear.x, 1.0, abs_tol=1e-6))
+            self.assertFalse(teleop.slow_mode_active)
+
+            # R1 (buttons[5]=1) 押下中: 低速 0.3 倍
+            joy_slow = Joy()
+            joy_slow.axes = [0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+            joy_slow.buttons = [0] * 14
+            joy_slow.buttons[5] = 1
+            teleop.joy_callback(joy_slow)
+            self.assertTrue(teleop.slow_mode_active)
+            self.assertTrue(math.isclose(published[-1].linear.x, 0.3, abs_tol=1e-6))
+
+            # 十字キー左 (axes[6]=+1.0) で反時計 +90° 旋回開始 -> 正の angular.z
+            joy_dpad_left = Joy()
+            joy_dpad_left.axes = [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
+            joy_dpad_left.buttons = [0] * 14
+            teleop.joy_callback(joy_dpad_left)
+            self.assertTrue(teleop.heading_ctrl.is_turning_90)
+            self.assertTrue(
+                math.isclose(teleop.heading_ctrl.target_yaw_rad, math.radians(90.0), abs_tol=1e-6)
+            )
+            self.assertGreater(published[-1].angular.z, 0.0)
+
+            # 押しっぱなしでは再発火しない (目標角が 90° のまま)
+            teleop.joy_callback(joy_dpad_left)
+            self.assertTrue(
+                math.isclose(teleop.heading_ctrl.target_yaw_rad, math.radians(90.0), abs_tol=1e-6)
+            )
+
+            # 離してから十字キー右 (axes[6]=-1.0) で時計 -90° (90° -> 0°)
+            joy_neutral = Joy()
+            joy_neutral.axes = [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+            joy_neutral.buttons = [0] * 14
+            teleop.joy_callback(joy_neutral)
+
+            joy_dpad_right = Joy()
+            joy_dpad_right.axes = [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, -1.0, 0.0]
+            joy_dpad_right.buttons = [0] * 14
+            teleop.joy_callback(joy_dpad_right)
+            self.assertTrue(
+                math.isclose(teleop.heading_ctrl.target_yaw_rad, 0.0, abs_tol=1e-6)
+            )
+        finally:
+            if teleop is not None:
+                teleop.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+
     def test_field_teleop_and_omni_drive_can_frames(self):
         channel = 'test_omni_drive_can_v2'
         tx_bus = can.Bus(interface='virtual', channel=channel)
@@ -239,6 +356,247 @@ class TestOmniDrive(unittest.TestCase):
                 driver.destroy_node()
             if teleop is not None:
                 teleop.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+            rx_bus.shutdown()
+            tx_bus.shutdown()
+
+    def test_wheel_diag_state_and_worker_4wheel_pwm_and_vel(self):
+        motor_ids = [0x050, 0x051, 0x052, 0x053]
+        state = WheelDiagState(
+            motor_ids=motor_ids,
+            motor_rot_dirs=[0, 0, 0, 0],
+            vel_pid_p=[40.711] * 4,
+            vel_pid_i=[4138.3] * 4,
+            vel_pid_d=[0.0] * 4,
+            ff_vel_gain=[0.0] * 4,
+            ff_acc_gain=[0.0] * 4,
+        )
+
+        channel = 'test_wheel_diag_4wheel_v1'
+        worker_bus = can.Bus(interface='virtual', channel=channel)
+        sim_bus = can.Bus(interface='virtual', channel=channel)
+
+        sim_pos = {0x050: 10.0, 0x051: 20.0, 0x052: 30.0, 0x053: 40.0}
+        sim_vel = {0x050: 1.00, 0x051: 0.95, 0x052: 0.80, 0x053: 1.02}
+        captured = []
+        stop_event = threading.Event()
+
+        def sim_loop():
+            while not stop_event.is_set():
+                msg = sim_bus.recv(timeout=0.01)
+                if msg is None:
+                    continue
+                captured.append(msg)
+                if msg.arbitration_id in sim_pos and len(msg.data) == 1:
+                    addr = msg.data[0]
+                    if addr == 4:
+                        raw = int(round(sim_pos[msg.arbitration_id] * 1000))
+                        payload = struct.pack('<i', raw)
+                        sim_bus.send(
+                            can.Message(
+                                arbitration_id=msg.arbitration_id + 4,
+                                data=payload,
+                                is_extended_id=False,
+                            )
+                        )
+                    elif addr == 5:
+                        raw = int(round(sim_vel[msg.arbitration_id] * 1000))
+                        payload = struct.pack('<i', raw)
+                        sim_bus.send(
+                            can.Message(
+                                arbitration_id=msg.arbitration_id + 4,
+                                data=payload,
+                                is_extended_id=False,
+                            )
+                        )
+
+        sim_thread = threading.Thread(target=sim_loop, daemon=True)
+        sim_thread.start()
+
+        try:
+            worker = CanDiagWorker(worker_bus, state)
+
+            # 1. PWM 直出し: 0.0 を送ってから PWM モード (addr=0, data=4) に入り、その後 300.0 を送ること
+            worker._apply_pwm_mode(300.0)
+            time.sleep(0.05)
+
+            for mid in motor_ids:
+                mframes = [f for f in captured if f.arbitration_id == mid]
+                pwm_mode_idx = next(
+                    idx for idx, f in enumerate(mframes) if f.data[0] == 0 and f.data[1] == 4
+                )
+                zero_pwm_idx = next(
+                    idx
+                    for idx, f in enumerate(mframes)
+                    if f.data[0] == 3 and math.isclose(_decode_4byte_value(f.data), 0.0, abs_tol=1e-3)
+                )
+                target_pwm_idx = next(
+                    idx
+                    for idx, f in enumerate(mframes)
+                    if f.data[0] == 3 and math.isclose(_decode_4byte_value(f.data), 300.0, abs_tol=1e-3)
+                )
+                self.assertLess(zero_pwm_idx, pwm_mode_idx)
+                self.assertLess(pwm_mode_idx, target_pwm_idx)
+
+            # 2. 4 輪同時エンコーダー読み出しと 4 輪差 (spread_rps) の集計
+            worker.poll_once()
+            snap = state.snapshot()
+            self.assertEqual(snap['mode'], 'pwm')
+            self.assertEqual(snap['pos_deg'], [10.0, 20.0, 30.0, 40.0])
+            self.assertEqual(snap['vel_rps'], [1.0, 0.95, 0.8, 1.02])
+            self.assertEqual(snap['rx_ok'], [1, 1, 1, 1])
+            self.assertEqual(snap['rx_miss'], [0, 0, 0, 0])
+            self.assertTrue(math.isclose(snap['spread_rps'], 0.22, abs_tol=1e-3))
+
+            # 3. 3輪のみ有効にして速度制御へ切替 (無効輪 0x052 は 0.0 rps)
+            captured.clear()
+            with state.lock:
+                state.enabled = [True, True, False, True]
+            worker._apply_vel_mode(1.5)
+            time.sleep(0.05)
+
+            latest_vel_cmd = {}
+            vel_modes = {}
+            for f in captured:
+                if f.data[0] == 0:
+                    vel_modes[f.arbitration_id] = f.data[1]
+                elif f.data[0] == 2:
+                    latest_vel_cmd[f.arbitration_id] = _decode_4byte_value(f.data)
+
+            for mid in motor_ids:
+                self.assertEqual(vel_modes[mid], 3)
+            self.assertTrue(math.isclose(latest_vel_cmd[0x050], 1.5, abs_tol=1e-3))
+            self.assertTrue(math.isclose(latest_vel_cmd[0x051], 1.5, abs_tol=1e-3))
+            self.assertTrue(math.isclose(latest_vel_cmd[0x052], 0.0, abs_tol=1e-3))
+            self.assertTrue(math.isclose(latest_vel_cmd[0x053], 1.5, abs_tol=1e-3))
+
+            # 4. 履歴クリアと全輪停止
+            state.clear_history()
+            self.assertEqual(len(state.snapshot()['history']), 0)
+            captured.clear()
+            worker._apply_stop()
+            time.sleep(0.05)
+            stop_modes = {
+                f.arbitration_id: f.data[1]
+                for f in captured
+                if f.data[0] == 0
+            }
+            for mid in motor_ids:
+                self.assertEqual(stop_modes[mid], 0)
+        finally:
+            stop_event.set()
+            sim_thread.join(timeout=1.0)
+            worker_bus.shutdown()
+            sim_bus.shutdown()
+
+    def test_wheel_diag_node_http_endpoints(self):
+        bus = can.Bus(interface='virtual', channel='test_wheel_diag_http_v1')
+        rclpy.init()
+        node = None
+        try:
+            node = WheelDiagNode(
+                bus=bus,
+                start_http_server=True,
+                start_worker=False,
+                http_port=0,
+            )
+            port = node._server.server_port
+            html = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=2.0).read().decode('utf-8')
+            self.assertIn('4輪同時比較 診断ツール', html)
+
+            api_body = urllib.request.urlopen(f'http://127.0.0.1:{port}/api/diag', timeout=2.0).read().decode('utf-8')
+            data = json.loads(api_body)
+            self.assertEqual(data['mode'], 'stop')
+            self.assertEqual(data['motor_ids'], ['0x050', '0x051', '0x052', '0x053'])
+
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{port}/api/pwm',
+                data=json.dumps({'value': 250}).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            post_res = json.loads(urllib.request.urlopen(req, timeout=2.0).read().decode('utf-8'))
+            self.assertTrue(post_res['ok'])
+            action, payload = node.worker.cmd_queue.get_nowait()
+            self.assertEqual(action, 'pwm')
+            self.assertEqual(payload['value'], 250)
+        finally:
+            if node is not None:
+                node.shutdown_all()
+                node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+            bus.shutdown()
+
+    def test_unified_web_visualizer_and_omni_drive_diag_switch(self):
+        channel = 'test_unified_diag_switch_v1'
+        tx_bus = can.Bus(interface='virtual', channel=channel)
+        rx_bus = can.Bus(interface='virtual', channel=channel)
+        rclpy.init()
+        driver = None
+        web = None
+        try:
+            driver = OmniDriveNode(bus=tx_bus)
+            _drain_frames(rx_bus, timeout=0.05)
+
+            web = WebVisualizerNode(start_http_server=True, http_port=0)
+            published_cmds = []
+            web.diag_cmd_pub.publish = published_cmds.append
+            port = web._server.server_port
+
+            # 1. "/" は 2D ビジュアライザで /diag リンクを含み、"/diag" は 4輪診断ツールを返す
+            html_main = urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=2.0).read().decode('utf-8')
+            self.assertIn('href="/diag"', html_main)
+            html_diag = urllib.request.urlopen(f'http://127.0.0.1:{port}/diag', timeout=2.0).read().decode('utf-8')
+            self.assertIn('4輪同時比較 診断ツール', html_diag)
+            self.assertIn('href="/"', html_diag)
+
+            # 2. POST /api/pwm -> /diag/cmd が発行され、driver に渡すと自動で診断モードへ入る
+            req = urllib.request.Request(
+                f'http://127.0.0.1:{port}/api/pwm',
+                data=json.dumps({'value': 200}).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            res = json.loads(urllib.request.urlopen(req, timeout=2.0).read().decode('utf-8'))
+            self.assertTrue(res['ok'])
+            self.assertEqual(len(published_cmds), 1)
+
+            driver.diag_cmd_callback(published_cmds[-1])
+            self.assertTrue(driver._diag_active)
+            time.sleep(0.08)
+
+            # 診断モード中は /cmd_vel を無視する
+            _drain_frames(rx_bus, timeout=0.03)
+            cmd = Twist()
+            cmd.linear.x = 1.0
+            driver.cmd_vel_callback(cmd)
+            self.assertEqual(driver._last_wheel_rps, [0.0, 0.0, 0.0, 0.0])
+
+            # 3. POST /api/diag/exit -> 診断終了し、速度制御モードへ復帰して /cmd_vel が再び効く
+            req_exit = urllib.request.Request(
+                f'http://127.0.0.1:{port}/api/diag/exit',
+                data=b'{}',
+                headers={'Content-Type': 'application/json'},
+                method='POST',
+            )
+            res_exit = json.loads(urllib.request.urlopen(req_exit, timeout=2.0).read().decode('utf-8'))
+            self.assertTrue(res_exit['ok'])
+
+            driver.diag_cmd_callback(published_cmds[-1])
+            self.assertFalse(driver._diag_active)
+            _drain_frames(rx_bus, timeout=0.05)
+
+            driver.cmd_vel_callback(cmd)
+            self.assertGreater(max(abs(v) for v in driver._last_wheel_rps), 0.5)
+        finally:
+            if web is not None:
+                web.shutdown_http()
+                web.destroy_node()
+            if driver is not None:
+                driver.shutdown_can()
+                driver.destroy_node()
             if rclpy.ok():
                 rclpy.shutdown()
             rx_bus.shutdown()
