@@ -281,7 +281,13 @@ class FieldTeleopNode(Node):
             vx_robot, vy_robot = self._vx_input, self._vy_input
 
         was_turning = self.heading_ctrl.is_turning_90
-        omega = self.heading_ctrl.compute_omega(self._omega_manual, self.current_yaw_rad, dt)
+        is_translating = abs(self._vx_input) > 1e-6 or abs(self._vy_input) > 1e-6
+        omega = self.heading_ctrl.compute_omega(
+            self._omega_manual,
+            self.current_yaw_rad,
+            dt,
+            is_translating=is_translating,
+        )
         if was_turning and not self.heading_ctrl.is_turning_90 and abs(self._omega_manual) <= 1e-6:
             self.get_logger().info('Completed 90-deg turn.')
 

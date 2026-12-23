@@ -36,6 +36,8 @@ class OmniDriveNode(Node):
         self._last_wheel_rps: List[float] = [0.0] * len(self.motor_ids)
         self._diag_lock = threading.Lock()
         self._diag_active = False
+        self._is_idle_stopped = False
+        self._zero_since: Optional[float] = None
 
         if bus is not None:
             self.bus = bus
@@ -104,6 +106,7 @@ class OmniDriveNode(Node):
         self.declare_parameter('robot_radius_m', 0.258)
         self.declare_parameter('gear_ratio', 1.0)
         self.declare_parameter('max_wheel_rps', 3.0)
+        self.declare_parameter('idle_stop_delay_sec', 0.5)
 
     def _load_parameters(self) -> None:
         self.can_interface = str(self.get_parameter('can_interface').value)
@@ -138,6 +141,7 @@ class OmniDriveNode(Node):
         self.robot_radius_m = float(self.get_parameter('robot_radius_m').value)
         self.gear_ratio = float(self.get_parameter('gear_ratio').value)
         self.max_wheel_rps = float(self.get_parameter('max_wheel_rps').value)
+        self.idle_stop_delay_sec = float(self.get_parameter('idle_stop_delay_sec').value)
 
     def _call_can(self, func, *args) -> bool:
         """CAN 送信キューが一時的に満杯(ENOBUFS)でも即死しないよう短時間リトライする."""
@@ -173,9 +177,22 @@ class OmniDriveNode(Node):
             self._call_can(ahcan.set_enc_vel_mode, motor_id, self.bus)
             time.sleep(0.005)
         time.sleep(0.02)
+        self._is_idle_stopped = False
+        self._zero_since = None
         self._send_wheel_velocities([0.0] * len(self.motor_ids))
 
     def _publish_wheel_rps(self) -> None:
+        if (
+            not self._diag_active
+            and not self._can_closed
+            and self.idle_stop_delay_sec > 0.0
+            and not self._is_idle_stopped
+            and self._zero_since is not None
+            and (time.monotonic() - self._zero_since) >= self.idle_stop_delay_sec
+        ):
+            for motor_id in self.motor_ids:
+                self._call_can(ahcan.set_stop_mode, motor_id, self.bus)
+            self._is_idle_stopped = True
         msg = Float64MultiArray()
         msg.data = list(self._last_wheel_rps)
         self.wheel_rps_pub.publish(msg)
@@ -198,6 +215,8 @@ class OmniDriveNode(Node):
             if self._diag_active or self._can_closed:
                 return
             self._diag_active = True
+            self._is_idle_stopped = False
+            self._zero_since = None
             ahcan.stop_resend()
             self._last_wheel_rps = [0.0] * len(self.motor_ids)
             with self.diag_state.lock:
@@ -284,8 +303,21 @@ class OmniDriveNode(Node):
             self.handle_diag_command(data)
 
     def _send_wheel_velocities(self, wheel_rps: List[float]) -> None:
-        for motor_id, rps in zip(self.motor_ids, wheel_rps):
-            self._call_can(ahcan.set_goal_vel, motor_id, rps, self.bus)
+        all_zero = all(abs(r) <= 1e-6 for r in wheel_rps)
+        if not all_zero:
+            self._zero_since = None
+            if self._is_idle_stopped:
+                for motor_id in self.motor_ids:
+                    self._call_can(ahcan.set_enc_vel_mode, motor_id, self.bus)
+                self._is_idle_stopped = False
+            for motor_id, rps in zip(self.motor_ids, wheel_rps):
+                self._call_can(ahcan.set_goal_vel, motor_id, rps, self.bus)
+        else:
+            if self._zero_since is None:
+                self._zero_since = time.monotonic()
+            if not self._is_idle_stopped:
+                for motor_id in self.motor_ids:
+                    self._call_can(ahcan.set_goal_vel, motor_id, 0.0, self.bus)
         self._last_wheel_rps = list(wheel_rps)
         self._publish_wheel_rps()
 

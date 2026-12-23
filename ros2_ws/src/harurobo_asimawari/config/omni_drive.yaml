@@ -58,8 +58,9 @@ omni_drive_node:
     cmd_vel_topic: "/cmd_vel"
 
     # DC モーター版 (dc_motor_ctrl) の CAN ID: ESP32_ID + モーター番号 (0~3)
-    # 順番は wheel_angles_deg と対応 (左前, 左後ろ, 右後ろ, 右前)
-    motor_ids: [0x050, 0x051, 0x052, 0x053]
+    # 順番は wheel_angles_deg と対応: [FL(左前), RL(左後ろ), RR(右後ろ), FR(右前)]
+    # 実機配線では RL=0x052, RR=0x051 のため、ソフト側で位置対応を合わせている
+    motor_ids: [0x050, 0x052, 0x051, 0x053]
 
     # モーターの回転方向 (0: 正転, 1: 反転)
     motor_rot_dirs: [0, 0, 0, 0]
@@ -79,6 +80,7 @@ omni_drive_node:
     robot_radius_m: 0.258     # ロボット中心から車輪までの距離 [m] (対向中心距離 516.32mm)
     gear_ratio: 1.0           # モーター軸 / 車輪軸の減速比 (車輪軸エンコーダーなら 1.0)
     max_wheel_rps: 3.0        # 1輪あたりの安全速度上限 [rps]
+    idle_stop_delay_sec: 0.5  # 全輪 0.0 rps が続いたあと stop_mode にして残留 PWM 音・発熱を防ぐ待ち時間 [s] (0 で無効)
 
 web_visualizer_node:
   ros__parameters:
@@ -87,7 +89,7 @@ web_visualizer_node:
     wheel_radius_m: 0.0625
     robot_radius_m: 0.258
     gear_ratio: 1.0
-    motor_ids: [0x050, 0x051, 0x052, 0x053]
+    motor_ids: [0x050, 0x052, 0x051, 0x053]
     axis_x: 1
     axis_y: 0
     axis_omega: 2
@@ -99,7 +101,7 @@ wheel_diag_node:
     can_channel: "can0"
     http_host: "0.0.0.0"      # WSL2 なら http://localhost:8766、Khadas なら http://<IP>:8766
     http_port: 8766
-    motor_ids: [0x050, 0x051, 0x052, 0x053]
+    motor_ids: [0x050, 0x052, 0x051, 0x053]
     motor_rot_dirs: [0, 0, 0, 0]
     vel_pid_p: [40.711, 40.711, 40.711, 40.711]
     vel_pid_i: [4138.3, 4138.3, 4138.3, 4138.3]

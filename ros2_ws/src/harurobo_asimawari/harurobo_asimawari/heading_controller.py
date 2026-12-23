@@ -77,8 +77,14 @@ class HeadingController:
         omega_manual: float,
         current_yaw_rad: Optional[float],
         dt: float,
+        is_translating: bool = True,
     ) -> float:
-        """手動旋回指令・現在 IMU ヨー角・経過時間 dt [s] から最終旋回角速度 [rad/s] を計算する."""
+        """手動旋回指令・現在 IMU ヨー角・経過時間 dt [s] から最終旋回角速度 [rad/s] を計算する.
+
+        is_translating=False（スティック無操作の静止中）は、90° 自動旋回中でない限り
+        ヘディングホールドを効かせず必ず 0.0 を返し、目標角を現在角へ追従させる
+        （緊急停止解除直後や IMU 手動移動時の意図しない旋回を防止するため）。
+        """
         if current_yaw_rad is None:
             self.is_turning_90 = False
             self._prev_yaw_rad = None
@@ -106,13 +112,21 @@ class HeadingController:
         if self.is_turning_90:
             if abs(error) <= self.turn_90_tolerance_rad:
                 self.is_turning_90 = False
-                if not self.heading_hold_enabled:
+                if not is_translating or not self.heading_hold_enabled:
+                    if not is_translating:
+                        self.target_yaw_rad = yaw
                     return 0.0
             else:
                 raw_omega = self.kp_yaw * error - self.kd_yaw * yaw_rate
                 return max(-self.max_yaw_rate_radps, min(self.max_yaw_rate_radps, raw_omega))
 
+        # 静止中（並進スティック無操作）はヘディングホールドを効かせず現在角へ追従し、必ず 0.0 を返す
+        if not is_translating:
+            self.target_yaw_rad = yaw
+            return 0.0
+
         if not self.heading_hold_enabled:
+            self.target_yaw_rad = yaw
             return 0.0
 
         if abs(error) < self.deadband_rad:

@@ -1,10 +1,12 @@
 import json
 import math
+import os
 import struct
 import threading
 import time
 import unittest
 import urllib.request
+import yaml
 
 import can
 from geometry_msgs.msg import Twist
@@ -177,20 +179,27 @@ class TestOmniDrive(unittest.TestCase):
         )
 
         # 初回同期: 0° なら出力 0
-        self.assertEqual(ctrl.compute_omega(0.0, 0.0, 0.02), 0.0)
+        self.assertEqual(ctrl.compute_omega(0.0, 0.0, 0.02, is_translating=False), 0.0)
 
-        # 不感帯以内 (1.0°) なら 0、外乱で -10° ズレたら正の補正角速度
-        self.assertEqual(ctrl.compute_omega(0.0, math.radians(1.0), 0.02), 0.0)
-        omega_corr = ctrl.compute_omega(0.0, math.radians(-10.0), 0.02)
+        # 静止中 (is_translating=False) に IMU が 20° 動いても勝手に旋回せず 0.0、目標角も追従
+        self.assertEqual(ctrl.compute_omega(0.0, math.radians(20.0), 0.02, is_translating=False), 0.0)
+        self.assertTrue(math.isclose(ctrl.target_yaw_rad, math.radians(20.0), abs_tol=1e-6))
+
+        # 並進開始後は目標角をロック: 0° に戻してからテスト
+        self.assertEqual(ctrl.compute_omega(0.0, 0.0, 0.02, is_translating=False), 0.0)
+
+        # 不感帯以内 (1.0°) なら 0、外乱で -10° ズレたら正の補正角速度 (並進中のみ)
+        self.assertEqual(ctrl.compute_omega(0.0, math.radians(1.0), 0.02, is_translating=True), 0.0)
+        omega_corr = ctrl.compute_omega(0.0, math.radians(-10.0), 0.02, is_translating=True)
         self.assertGreater(omega_corr, 0.0)
         self.assertLessEqual(omega_corr, 1.5)
 
-        # 十字キー左 (+90°): 反時計回り (+omega) に回り、90° 到達で完了
+        # 十字キー左 (+90°): 静止中でも反時計回り (+omega) に回り、90° 到達で完了
         self.assertTrue(ctrl.command_turn_90(+1, math.radians(0.0)))
         self.assertTrue(ctrl.is_turning_90)
-        omega_turn = ctrl.compute_omega(0.0, math.radians(10.0), 0.02)
+        omega_turn = ctrl.compute_omega(0.0, math.radians(10.0), 0.02, is_translating=False)
         self.assertGreater(omega_turn, 0.0)
-        self.assertEqual(ctrl.compute_omega(0.0, math.radians(89.0), 0.02), 0.0)
+        self.assertEqual(ctrl.compute_omega(0.0, math.radians(89.0), 0.02, is_translating=False), 0.0)
         self.assertFalse(ctrl.is_turning_90)
 
         # 360° 境界またぎ (+170° から +90° -> -100° へ最短経路で +omega)
@@ -594,6 +603,72 @@ class TestOmniDrive(unittest.TestCase):
             if web is not None:
                 web.shutdown_http()
                 web.destroy_node()
+            if driver is not None:
+                driver.shutdown_can()
+                driver.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+            rx_bus.shutdown()
+            tx_bus.shutdown()
+
+    def test_omni_drive_yaml_motor_ids_consistency(self):
+        yaml_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            'config',
+            'omni_drive.yaml',
+        )
+        with open(yaml_path, encoding='utf-8') as f:
+            cfg = yaml.safe_load(f)
+
+        expected = [0x050, 0x052, 0x051, 0x053]
+        for section in ('omni_drive_node', 'web_visualizer_node', 'wheel_diag_node'):
+            self.assertEqual(cfg[section]['ros__parameters']['motor_ids'], expected)
+
+    def test_omni_drive_auto_idle_stop_and_resume(self):
+        channel = 'test_omni_idle_stop_v1'
+        tx_bus = can.Bus(interface='virtual', channel=channel)
+        rx_bus = can.Bus(interface='virtual', channel=channel)
+        rclpy.init()
+        driver = None
+        try:
+            driver = OmniDriveNode(bus=tx_bus)
+            driver.idle_stop_delay_sec = 0.05
+            _drain_frames(rx_bus, timeout=0.05)
+
+            # 0.0 指令のあと待機時間を超えると自動で全輪 stop_mode (addr=0, data=0) に入る
+            zero_cmd = Twist()
+            driver.cmd_vel_callback(zero_cmd)
+            _drain_frames(rx_bus, timeout=0.03)
+            time.sleep(0.07)
+            driver._publish_wheel_rps()
+            self.assertTrue(driver._is_idle_stopped)
+
+            stop_frames = _drain_frames(rx_bus, timeout=0.05)
+            stop_modes = {
+                f.arbitration_id: f.data[1]
+                for f in stop_frames
+                if f.data[0] == 0
+            }
+            for mid in (0x050, 0x051, 0x052, 0x053):
+                self.assertEqual(stop_modes[mid], 0)
+
+            # 次の非ゼロ指令で自動で enc_vel_mode (addr=0, data=3) に戻してから目標速度を送る
+            move_cmd = Twist()
+            move_cmd.linear.x = 0.5
+            driver.cmd_vel_callback(move_cmd)
+            self.assertFalse(driver._is_idle_stopped)
+
+            resume_frames = _drain_frames(rx_bus, timeout=0.05)
+            for mid in (0x050, 0x051, 0x052, 0x053):
+                mframes = [f for f in resume_frames if f.arbitration_id == mid]
+                vel_mode_idx = next(
+                    idx for idx, f in enumerate(mframes) if f.data[0] == 0 and f.data[1] == 3
+                )
+                vel_cmd_idx = next(
+                    idx for idx, f in enumerate(mframes) if f.data[0] == 2
+                )
+                self.assertLess(vel_mode_idx, vel_cmd_idx)
+        finally:
             if driver is not None:
                 driver.shutdown_can()
                 driver.destroy_node()
