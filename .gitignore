@@ -15,3 +15,6 @@ __pycache__/
 # Editor / OS
 .vscode/
 .DS_Store
+
+# Local-only documentation (do not push to GitHub)
+docs/code_guide/state_machine.html
