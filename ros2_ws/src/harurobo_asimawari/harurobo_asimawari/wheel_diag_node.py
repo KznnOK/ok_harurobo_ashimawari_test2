@@ -276,18 +276,29 @@ class CanDiagWorker:
 
     def _apply_vel_mode(self, vel_rps: float) -> None:
         vel_rps = max(-5.0, min(5.0, float(vel_rps)))
+        if abs(vel_rps) <= 1e-6:
+            self._apply_stop()
+            return
         with self.state.lock:
             was_vel = self.state.mode == 'vel'
-            self.state.mode = 'vel'
-            self.state.target_vel = vel_rps
-            motor_ids = list(self.state.motor_ids)
-            rot_dirs = list(self.state.motor_rot_dirs)
-            ps = list(self.state.vel_pid_p)
-            is_ = list(self.state.vel_pid_i)
-            ds = list(self.state.vel_pid_d)
-            ff_vs = list(self.state.ff_vel_gain)
-            ff_as = list(self.state.ff_acc_gain)
             enabled = list(self.state.enabled)
+            if not any(enabled):
+                drop_to_stop = True
+            else:
+                drop_to_stop = False
+                self.state.mode = 'vel'
+                self.state.target_vel = vel_rps
+                motor_ids = list(self.state.motor_ids)
+                rot_dirs = list(self.state.motor_rot_dirs)
+                ps = list(self.state.vel_pid_p)
+                is_ = list(self.state.vel_pid_i)
+                ds = list(self.state.vel_pid_d)
+                ff_vs = list(self.state.ff_vel_gain)
+                ff_as = list(self.state.ff_acc_gain)
+
+        if drop_to_stop:
+            self._apply_stop()
+            return
 
         if not was_vel:
             for mid, rdir, kp, ki, kd, fv, fa in zip(

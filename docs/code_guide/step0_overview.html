@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Step 0: 足回りプログラム全体図と実コード</title>
+<link rel="stylesheet" href="./guide.css">
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Step 0: 足回りプログラム全体図と実コード</h1>
+    <div class="header-meta">対象パッケージ: harurobo2026_asimawari/ros2_ws/src/harurobo_asimawari</div>
+  </div>
+  <div class="header-actions">
+    <a class="btn" href="./step1_input.html" style="text-decoration:none;">Step 1 へ進む</a>
+    <button class="btn" id="toggle-left" type="button">図を隠す</button>
+    <button class="btn" id="theme-toggle" type="button">テーマ切替</button>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="left-pane">
+    <p class="pane-note">ノードの箱または緑のトピック矢印をクリックすると、対応する実コードが右に表示されます。</p>
+
+    <div class="legend">
+      <span class="legend-item"><span class="swatch node"></span>ROS 2 ノード</span>
+      <span class="legend-item"><span class="swatch topic"></span>トピック通信</span>
+      <span class="legend-item"><span class="swatch module"></span>計算モジュール</span>
+      <span class="legend-item"><span class="swatch config"></span>起動・設定ファイル</span>
+    </div>
+
+    <div class="graph-wrap">
+      <svg class="ros-graph" viewBox="0 0 540 645" aria-label="ROS 2 ノードとトピックの構成図">
+        <defs>
+          <marker id="arrow-topic" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--topic)"></path>
+          </marker>
+          <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)"></path>
+          </marker>
+        </defs>
+
+        <!-- Row 0: Launch & Config -->
+        <g class="svg-node kind-config active" data-id="launch" transform="translate(18, 16)">
+          <rect width="242" height="54" rx="6"></rect>
+          <text class="svg-title" x="12" y="22">omni_drive.launch.py</text>
+          <text class="svg-sub" x="12" y="40">5ノードを一括起動 / 132行</text>
+        </g>
+        <g class="svg-node kind-config" data-id="yaml" transform="translate(280, 16)">
+          <rect width="242" height="54" rx="6"></rect>
+          <text class="svg-title" x="12" y="22">omni_drive.yaml</text>
+          <text class="svg-sub" x="12" y="40">全ノードのパラメータ / 117行</text>
+        </g>
+
+        <line x1="18" y1="88" x2="522" y2="88" stroke="var(--border)" stroke-dasharray="3 3"></line>
+
+        <!-- Row 1: Input Nodes -->
+        <g class="svg-node kind-hw" transform="translate(18, 106)">
+          <rect width="210" height="56" rx="6"></rect>
+          <text class="svg-title" x="12" y="23">joy_node</text>
+          <text class="svg-sub" x="12" y="41">ROS標準 / DualShock 4 読取</text>
+        </g>
+
+        <g class="svg-node kind-node" data-id="imu" transform="translate(274, 106)">
+          <rect width="248" height="56" rx="6"></rect>
+          <text class="svg-title" x="12" y="23">imu_serial_node</text>
+          <text class="svg-sub" x="12" y="41">imu_serial_node.py / 235行</text>
+        </g>
+
+        <!-- Topic Edges: Inputs -> field_teleop_node -->
+        <g class="svg-edge" data-id="topic_joy">
+          <path class="edge-hit" d="M 123 162 L 123 230"></path>
+          <path d="M 123 162 L 123 230" marker-end="url(#arrow-topic)"></path>
+          <rect class="edge-badge" x="82" y="182" width="82" height="20" rx="4"></rect>
+          <text class="edge-label" x="123" y="196" text-anchor="middle">/joy</text>
+        </g>
+
+        <g class="svg-edge" data-id="topic_yaw">
+          <path class="edge-hit" d="M 332 162 L 332 198 L 220 198 L 220 230"></path>
+          <path d="M 332 162 L 332 198 L 220 198 L 220 230" marker-end="url(#arrow-topic)"></path>
+          <rect class="edge-badge" x="226" y="186" width="100" height="20" rx="4"></rect>
+          <text class="edge-label" x="276" y="200" text-anchor="middle">/imu/yaw_rad</text>
+        </g>
+
+        <g class="svg-edge" data-id="topic_reset">
+          <path class="edge-hit" d="M 255 230 L 255 212 L 420 212 L 420 164"></path>
+          <path d="M 255 230 L 255 212 L 420 212 L 420 164" marker-end="url(#arrow-topic)"></path>
+          <rect class="edge-badge" x="352" y="202" width="114" height="20" rx="4"></rect>
+          <text class="edge-label" x="409" y="216" text-anchor="middle">/imu/reset_yaw</text>
+        </g>
+
+        <!-- Row 2: field_teleop_node + heading_controller -->
+        <g class="svg-node kind-node" data-id="teleop" transform="translate(18, 232)">
+          <rect width="268" height="62" rx="6"></rect>
+          <text class="svg-title" x="12" y="24">field_teleop_node</text>
+          <text class="svg-sub" x="12" y="41">field_teleop_node.py / 345行</text>
+          <text class="svg-sub" x="12" y="54">操縦変換・加減速・50Hz制御ループ</text>
+        </g>
+
+        <g class="svg-edge dashed" data-id="heading">
+          <line class="edge-hit" x1="286" y1="263" x2="328" y2="263"></line>
+          <line x1="286" y1="263" x2="328" y2="263" marker-end="url(#arrow-muted)"></line>
+        </g>
+
+        <g class="svg-node kind-module" data-id="heading" transform="translate(330, 235)">
+          <rect width="192" height="56" rx="6"></rect>
+          <text class="svg-title" x="12" y="22">HeadingController</text>
+          <text class="svg-sub" x="12" y="39">heading_controller.py</text>
+          <text class="svg-sub" x="12" y="51">向き維持・90度旋回 / 130行</text>
+        </g>
+
+        <!-- Topic Edge: /cmd_vel -->
+        <g class="svg-edge" data-id="topic_cmd_vel">
+          <path class="edge-hit" d="M 152 294 L 152 362"></path>
+          <path d="M 152 294 L 152 362" marker-end="url(#arrow-topic)"></path>
+          <rect class="edge-badge" x="92" y="316" width="120" height="22" rx="4"></rect>
+          <text class="edge-label" x="152" y="331" text-anchor="middle">/cmd_vel (Twist)</text>
+        </g>
+
+        <!-- Row 3: omni_drive_node + omni_kinematics -->
+        <g class="svg-node kind-node" data-id="drive" transform="translate(18, 364)">
+          <rect width="268" height="62" rx="6"></rect>
+          <text class="svg-title" x="12" y="24">omni_drive_node</text>
+          <text class="svg-sub" x="12" y="41">omni_drive_node.py / 371行</text>
+          <text class="svg-sub" x="12" y="54">CAN送信・0.5秒静止で自動停止</text>
+        </g>
+
+        <g class="svg-edge dashed" data-id="kinematics">
+          <line class="edge-hit" x1="286" y1="395" x2="328" y2="395"></line>
+          <line x1="286" y1="395" x2="328" y2="395" marker-end="url(#arrow-muted)"></line>
+        </g>
+
+        <g class="svg-node kind-module" data-id="kinematics" transform="translate(330, 367)">
+          <rect width="192" height="56" rx="6"></rect>
+          <text class="svg-title" x="12" y="22">OmniKinematics</text>
+          <text class="svg-sub" x="12" y="39">omni_kinematics.py</text>
+          <text class="svg-sub" x="12" y="51">4輪逆運動学・座標変換 / 147行</text>
+        </g>
+
+        <!-- CAN Edge -> ESP32 -->
+        <g class="svg-edge" data-id="topic_can">
+          <path class="edge-hit" d="M 120 426 L 120 492"></path>
+          <path d="M 120 426 L 120 492" marker-end="url(#arrow-topic)"></path>
+          <rect class="edge-badge" x="44" y="446" width="152" height="22" rx="4"></rect>
+          <text class="edge-label" x="120" y="461" text-anchor="middle">USB-CAN (1Mbps)</text>
+        </g>
+
+        <!-- Topic Edge: /wheel_rps -> web_visualizer_node -->
+        <g class="svg-edge" data-id="aux">
+          <path class="edge-hit" d="M 225 426 L 225 462 L 385 462 L 385 492"></path>
+          <path d="M 225 426 L 225 462 L 385 462 L 385 492" marker-end="url(#arrow-topic)"></path>
+          <rect class="edge-badge" x="260" y="451" width="96" height="20" rx="4"></rect>
+          <text class="edge-label" x="308" y="465" text-anchor="middle">/wheel_rps</text>
+        </g>
+
+        <!-- Row 4: Hardware & Auxiliary -->
+        <g class="svg-node kind-hw" transform="translate(18, 494)">
+          <rect width="234" height="58" rx="6"></rect>
+          <text class="svg-title" x="12" y="23">ESP32 / dc_motor_ctrl</text>
+          <text class="svg-sub" x="12" y="40">ah_robocon_libs 基盤</text>
+          <text class="svg-sub" x="12" y="52">10ms周期で4輪の速度PID制御</text>
+        </g>
+
+        <g class="svg-node kind-node" data-id="aux" transform="translate(274, 494)">
+          <rect width="248" height="58" rx="6"></rect>
+          <text class="svg-title" x="12" y="23">web_visualizer / wheel_diag</text>
+          <text class="svg-sub" x="12" y="40">604行 + 555行</text>
+          <text class="svg-sub" x="12" y="52">ブラウザ確認・4輪診断用ツール</text>
+        </g>
+
+        <text class="svg-sub" x="18" y="580">実線矢印: ROS 2 トピックまたは CAN 通信</text>
+        <text class="svg-sub" x="18" y="598">破線矢印: 同一プロセス内の Python モジュール呼び出し</text>
+        <text class="svg-sub" x="18" y="616">走行の中核 5ファイル合計: 1,228行</text>
+      </svg>
+    </div>
+
+    <div class="glossary">
+      <details>
+        <summary>初出の ROS 2 基本用語</summary>
+        <dl>
+          <dt>Node</dt>
+          <dd>ROS 2 で独立して動く1つのプログラム単位。この足回りではセンサー受信、操縦計算、モーター送信の3つに分かれている。</dd>
+          <dt>Topic</dt>
+          <dd>ノード同士がデータをやり取りする名前付きの通信路。例: <code class="inline">/cmd_vel</code>。</dd>
+          <dt>Publisher / Subscriber</dt>
+          <dd>トピックへデータを送る側が Publisher、受け取る側が Subscriber。</dd>
+          <dt>Callback</dt>
+          <dd>データ受信時やタイマー発火時に ROS 2 が自動で呼び出す関数。</dd>
+          <dt>Parameter</dt>
+          <dd>コードを書き換えずに YAML ファイルや起動引数から変更できる設定値。</dd>
+          <dt>Launch</dt>
+          <dd>複数ノードをまとめて起動する Python スクリプト。</dd>
+        </dl>
+      </details>
+    </div>
+  </div>
+
+  <div class="right-pane" id="detail-pane"></div>
+</div>
+
+<script src="./guide.js"></script>
+<script>
+const DATA = {
+  launch: {
+    title: "起動スクリプト: omni_drive.launch.py",
+    path: "ros2_ws/src/harurobo_asimawari/launch/omni_drive.launch.py / 132行",
+    summary: "5つのノードを一括起動し、共通の設定ファイル omni_drive.yaml を各ノードへ渡す入口ファイルです。",
+    blocks: [
+      {
+        title: "ブロック1: 設定ファイルの場所取得と起動引数の定義",
+        lines: "L11 - L34",
+        lang: "python",
+        code: [
+          [11, "def generate_launch_description() -> LaunchDescription:"],
+          [12, "    pkg_share = get_package_share_directory('harurobo_asimawari')"],
+          [13, "    default_params = os.path.join(pkg_share, 'config', 'omni_drive.yaml')"],
+          [14, ""],
+          [15, "    params_file_arg = DeclareLaunchArgument("],
+          [16, "        'params_file',"],
+          [17, "        default_value=default_params,"],
+          [18, "        description='Path to the parameter YAML file.',"],
+          [19, "    )"],
+          [20, "    can_interface_arg = DeclareLaunchArgument("],
+          [21, "        'can_interface', default_value='socketcan', ..."],
+          [24, "    )"],
+          [30, "    imu_port_arg = DeclareLaunchArgument("],
+          [31, "        'imu_port', default_value='/dev/ttyACM0', ..."],
+          [34, "    )"]
+        ],
+        explain: `
+          <p>起動時にコマンドラインから上書きできる引数を定義しています。</p>
+          <ul>
+            <li><code class="inline">default_params</code> で <code class="inline">config/omni_drive.yaml</code> の場所を自動解決します。</li>
+            <li>実機なしで動かしたいときは <code class="inline">can_interface:=virtual</code> を渡して上書きします。</li>
+          </ul>
+          <div class="note-box">
+            <strong>初出の ROS 2 関数:</strong><br>
+            ・<code class="inline">generate_launch_description()</code>: <code class="inline">ros2 launch</code> 実行時に自動で呼ばれる関数。<br>
+            ・<code class="inline">DeclareLaunchArgument()</code>: 起動コマンドの後ろに渡せる引数を宣言する関数。
+          </div>
+        `
+      },
+      {
+        title: "ブロック2: 各ノードの起動定義",
+        lines: "L68 - L102",
+        lang: "python",
+        code: [
+          [68, "    imu_serial_node = Node("],
+          [69, "        package='harurobo_asimawari',"],
+          [70, "        executable='imu_serial_node',"],
+          [71, "        name='imu_serial_node',"],
+          [72, "        condition=IfCondition(LaunchConfiguration('use_imu')),"],
+          [73, "        parameters=[LaunchConfiguration('params_file'),"],
+          [75, "            {'serial_port': LaunchConfiguration('imu_port')}],"],
+          [79, "        output='screen',"],
+          [80, "    )"],
+          [82, "    field_teleop_node = Node("],
+          [83, "        package='harurobo_asimawari',"],
+          [84, "        executable='field_teleop_node',"],
+          [86, "        parameters=[LaunchConfiguration('params_file')], ..."],
+          [88, "    )"],
+          [90, "    omni_drive_node = Node("],
+          [91, "        package='harurobo_asimawari',"],
+          [92, "        executable='omni_drive_node', ..."],
+          [102, "    )"]
+        ],
+        explain: `
+          <p>起動するノードと、それぞれに渡すパラメータを定義しています。</p>
+          <ul>
+            <li><code class="inline">parameters=[LaunchConfiguration('params_file')]</code> により、全ノードが同じ YAML ファイルを読み込みます。</li>
+            <li><code class="inline">condition=IfCondition(...)</code> があるノードは起動引数で有効・無効を切り替えられます。</li>
+          </ul>
+          <div class="note-box tune">
+            <strong>変更時のポイント:</strong><br>
+            新しくノードを増やす場合は、ここに <code class="inline">Node(...)</code> を追加し、末尾の <code class="inline">LaunchDescription([...])</code> のリストに加えます。
+          </div>
+        `
+      }
+    ]
+  },
+
+  yaml: {
+    title: "パラメータ設定: config/omni_drive.yaml",
+    path: "ros2_ws/src/harurobo_asimawari/config/omni_drive.yaml / 117行",
+    summary: "速度上限、加減速制限、PIDゲイン、モーターIDなど、実走テストで調整する数値をまとめたファイルです。",
+    blocks: [
+      {
+        title: "ブロック1: 操縦・加減速・角度制御の設定",
+        lines: "L13 - L55",
+        lang: "yaml",
+        code: [
+          [13, "field_teleop_node:"],
+          [14, "  ros__parameters:"],
+          [16, "    use_field_centric: true"],
+          [17, "    max_linear_vel_mps: 1.0     # 最大並進速度 [m/s]"],
+          [18, "    max_angular_vel_radps: 2.0  # 最大旋回角速度 [rad/s]"],
+          [19, "    max_linear_accel_mps2: 4.0  # 並進加速度上限 [m/s^2]"],
+          [20, "    max_linear_decel_mps2: 3.5  # 並進減速度上限 [m/s^2]"],
+          [21, "    control_rate_hz: 50.0       # 配信周期 [Hz]"],
+          [34, "    deadzone: 0.1               # スティックの微小ブレ無視"],
+          [38, "    slow_button: 5              # DualShock 4: R1"],
+          [39, "    slow_scale: 0.3             # 低速時の速度倍率"],
+          [49, "    heading_hold_enabled: true  # 向き自動維持"],
+          [50, "    kp_yaw: 3.0                 # 角度制御 比例ゲイン"],
+          [51, "    kd_yaw: 0.1                 # 角度制御 微分ゲイン"]
+        ],
+        explain: `
+          <p>並進速度の上限、急発進・急停止を抑える加減速リミット、角度制御のゲインはここで調整します。</p>
+          <div class="note-box">
+            <strong>YAML の階層ルール:</strong><br>
+            1段目にノード名、2段目に <code class="inline">ros__parameters:</code>、3段目に各パラメータを書きます。空白2文字のインデントがずれると読み込みエラーになります。
+          </div>
+        `
+      },
+      {
+        title: "ブロック2: 4輪のID対応・寸法・速度PIDゲイン",
+        lines: "L56 - L90",
+        lang: "yaml",
+        code: [
+          [56, "omni_drive_node:"],
+          [57, "  ros__parameters:"],
+          [67, "    motor_ids: [0x052, 0x050, 0x051, 0x053]"],
+          [70, "    motor_rot_dirs: [0, 0, 0, 0]"],
+          [73, "    wheel_vel_signs: [1.0, 1.0, 1.0, 1.0]"],
+          [76, "    vel_pid_p: [40.711, 40.711, 40.711, 40.711]"],
+          [77, "    vel_pid_i: [4138.3, 4138.3, 4138.3, 4138.3]"],
+          [78, "    vel_pid_d: [0.0, 0.0, 0.0, 0.0]"],
+          [85, "    wheel_angles_deg: [45.0, 135.0, 225.0, 315.0]"],
+          [86, "    wheel_radius_m: 0.0625    # 車輪半径 [m]"],
+          [87, "    robot_radius_m: 0.258     # 中心から車輪までの距離 [m]"],
+          [89, "    max_wheel_rps: 3.0        # 1輪あたり速度上限 [rps]"],
+          [90, "    idle_stop_delay_sec: 0.5  # 静止0.5秒後に自動停止"]
+        ],
+        explain: `
+          <p>配列の順序はすべて左前 FL、左後 RL、右後 RR、右前 FR の4輪で統一されています。</p>
+          <ul>
+            <li><code class="inline">vel_pid_p / i / d</code> は起動時に PC から ESP32 へ送信されます。</li>
+            <li><code class="inline">max_wheel_rps</code> の単位 rps は 1秒あたりの回転数です。</li>
+          </ul>
+        `
+      }
+    ]
+  },
+
+  imu: {
+    title: "IMU受信ノード: imu_serial_node.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/imu_serial_node.py / 235行",
+    summary: "ESP32-S3 と姿勢センサー BNO055 から USB シリアルで届く CSV 行を解析し、ヨー角トピックへ配信するノードです。",
+    blocks: [
+      {
+        title: "トピックの配信・購読と受信スレッドの開始",
+        lines: "L94 - L120",
+        lang: "python",
+        code: [
+          [94, "        self.yaw_deg_pub = self.create_publisher(Float64, yaw_deg_topic, 10)"],
+          [95, "        self.yaw_rad_pub = self.create_publisher(Float64, yaw_rad_topic, 10)"],
+          [96, "        self.status_pub = self.create_publisher(Int32, status_topic, 10)"],
+          [97, "        self.raw_line_pub = self.create_publisher(String, raw_line_topic, 10)"],
+          [98, "        self.reset_sub = self.create_subscription("],
+          [99, "            Empty, reset_yaw_topic, self.reset_yaw_callback, 10"],
+          [103, "        )"],
+          [116, "        if start_serial_thread:"],
+          [117, "            self._running = True"],
+          [118, "            self._thread = threading.Thread(target=self._read_loop, daemon=True)"],
+          [119, "            self._thread.start()"]
+        ],
+        explain: `
+          <p>角度の度 deg、ラジアン rad、キャリブレーション状態、生文字列の4つを配信します。<code class="inline">/imu/reset_yaw</code> を受け取ると ESP32-S3 へ文字 <code class="inline">'z'</code> を送信して正面を 0 度に戻します。</p>
+          <div class="note-box">
+            <strong>なぜ別スレッドを使うのか:</strong><br>
+            USB シリアルの読み取りはデータが来るまで処理を止めるため、<code class="inline">threading.Thread</code> で裏側で受信し続け、ROS 2 本体の通信を止めないようにしています。詳細は Step 1 で扱います。
+          </div>
+        `
+      }
+    ]
+  },
+
+  teleop: {
+    title: "高レイヤー操縦ノード: field_teleop_node.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/field_teleop_node.py / 345行",
+    summary: "/joy と /imu/yaw_rad を受け取り、操縦者視点への座標変換、低速モード、加減速制限、角度制御を行って /cmd_vel を 50Hz で配信します。",
+    blocks: [
+      {
+        title: "トピックの配線と 50Hz 制御タイマーの登録",
+        lines: "L130 - L160",
+        lang: "python",
+        code: [
+          [130, "        self.cmd_vel_pub = self.create_publisher(Twist, cmd_vel_topic, 10)"],
+          [131, "        self.reset_yaw_pub = self.create_publisher(Empty, reset_yaw_topic, 10)"],
+          [132, "        self.fc_state_pub = self.create_publisher(Bool, fc_state_topic, 10)"],
+          [133, "        self.hh_state_pub = self.create_publisher(Bool, hh_state_topic, 10)"],
+          [134, "        self.slow_state_pub = self.create_publisher(Bool, slow_state_topic, 10)"],
+          [138, "        self.joy_sub = self.create_subscription(Joy, joy_topic, self.joy_callback, 10)"],
+          [139, "        self.yaw_sub = self.create_subscription(Float64, yaw_rad_topic, self.yaw_callback, 10)"],
+          [159, "        period = 1.0 / max(1.0, control_rate_hz)"],
+          [160, "        self.control_timer = self.create_timer(period, self.control_step)"]
+        ],
+        explain: `
+          <p><code class="inline">joy_callback</code> と <code class="inline">yaw_callback</code> は最新の値を変数に保存するだけで、実際の計算と <code class="inline">/cmd_vel</code> 配信は 50Hz タイマーの <code class="inline">control_step()</code> が担当します。</p>
+          <div class="note-box">
+            <strong>初出の ROS 2 関数と型:</strong><br>
+            ・<code class="inline">create_timer(period, callback)</code>: <code class="inline">period</code> 秒ごとに指定関数を繰り返し実行する。<br>
+            ・<code class="inline">geometry_msgs/Twist</code>: 移動速度指令に使う標準型。<code class="inline">linear.x</code> が前後、<code class="inline">linear.y</code> が左右、<code class="inline">angular.z</code> が旋回を表す。
+          </div>
+        `
+      }
+    ]
+  },
+
+  heading: {
+    title: "角度制御モジュール: heading_controller.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/heading_controller.py / 130行",
+    summary: "ROS 2 に依存しない純粋な Python クラスです。旋回スティック無操作時の向き維持と、十字キーによる 90 度自動旋回の PD 制御を計算します。",
+    blocks: [
+      {
+        title: "field_teleop_node からの生成箇所",
+        lines: "field_teleop_node.py L108 - L115",
+        lang: "python",
+        code: [
+          [108, "        self.heading_ctrl = HeadingController("],
+          [109, "            kp_yaw=float(self.get_parameter('kp_yaw').value),"],
+          [110, "            kd_yaw=float(self.get_parameter('kd_yaw').value),"],
+          [111, "            max_yaw_rate_radps=float(self.get_parameter('max_yaw_rate_radps').value),"],
+          [112, "            deadband_deg=float(self.get_parameter('heading_deadband_deg').value),"],
+          [113, "            turn_90_tolerance_deg=float(self.get_parameter('turn_90_tolerance_deg').value),"],
+          [114, "            heading_hold_enabled=bool(self.get_parameter('heading_hold_enabled').value),"],
+          [115, "        )"]
+        ],
+        explain: `
+          <p>ノードと別ファイルに分けることで、ROS 2 を起動しなくても単体テストで計算結果を検証できるようになっています。状態遷移と計算式は Step 2 と Step 3 で全行確認します。</p>
+        `
+      }
+    ]
+  },
+
+  drive: {
+    title: "CAN駆動ノード: omni_drive_node.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/omni_drive_node.py / 371行",
+    summary: "/cmd_vel を受け取り、4輪オムニ逆運動学で各輪の目標速度を計算し、CAN 経由で ESP32 へ送信するノードです。",
+    blocks: [
+      {
+        title: "運動学初期化・CAN接続・モーター設定・購読開始",
+        lines: "L27 - L84",
+        lang: "python",
+        code: [
+          [27, "        self.kinematics = OmniKinematics("],
+          [28, "            wheel_angles_deg=self.wheel_angles_deg, ..."],
+          [33, "        )"],
+          [46, "            self.bus = can.Bus(interface=self.can_interface, channel=self.can_channel)"],
+          [61, "        self.wheel_rps_pub = self.create_publisher(Float64MultiArray, self.wheel_rps_topic, 10)"],
+          [68, "        self._init_motors()"],
+          [70, "        self.cmd_vel_sub = self.create_subscription("],
+          [71, "            Twist, self.cmd_vel_topic, self.cmd_vel_callback, 10"],
+          [75, "        )"],
+          [82, "        self.state_timer = self.create_timer(0.05, self._publish_wheel_rps)"]
+        ],
+        explain: `
+          <p>CAN バスを開いて <code class="inline">_init_motors()</code> で ESP32 に PID ゲインと速度制御モードを送り終えてから、<code class="inline">/cmd_vel</code> の購読を開始しています。</p>
+          <div class="note-box">
+            <strong>CAN 通信:</strong><br>
+            Controller Area Network の略。ノイズに強い車載・ロボット向けの通信規格で、ここでは 1Mbps で目標速度 [rps] を送っています。詳細は Step 4 で扱います。
+          </div>
+        `
+      }
+    ]
+  },
+
+  kinematics: {
+    title: "運動学モジュール: omni_kinematics.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/omni_kinematics.py / 147行",
+    summary: "デッドゾーン、座標回転、加減速制限、4輪オムニ逆運動学・順運動学をまとめた純粋な Python モジュールです。",
+    blocks: [
+      {
+        title: "このファイルが提供する4つの関数・メソッド",
+        lines: "omni_kinematics.py 構成一覧",
+        lang: "python",
+        code: [
+          [1, "# 1. スティックの微小ブレ除去"],
+          [2, "apply_deadzone(value, deadzone) -> float"],
+          [3, ""],
+          [4, "# 2. フィールド座標 -> ロボット座標の回転変換"],
+          [5, "field_to_robot_velocity(vx_field, vy_field, yaw_rad) -> (vx, vy)"],
+          [6, ""],
+          [7, "# 3. 急発進・急停止を抑える加減速リミット"],
+          [8, "limit_linear_velocity(target_vx, target_vy, prev_vx, prev_vy, dt, ...)"],
+          [9, ""],
+          [10, "# 4. ロボット速度 (vx, vy, omega) -> 4輪速度 [FL, RL, RR, FR] [rps]"],
+          [11, "OmniKinematics.compute_wheel_rps(vx, vy, omega) -> list[float]"]
+        ],
+        explain: `
+          <p>足回りの数式はこの 147 行に集約されています。Step 3 で全行をブロックごとに分解し、数式と実コードを対応づけて確認します。</p>
+        `
+      }
+    ]
+  },
+
+  topic_joy: {
+    title: "トピック通信: /joy",
+    path: "sensor_msgs/msg/Joy : joy_node -> field_teleop_node",
+    summary: "DualShock 4 のスティック軸配列 axes とボタン配列 buttons を運ぶトピックです。",
+    blocks: [
+      {
+        title: "受信側: field_teleop_node.py",
+        lines: "L138",
+        lang: "python",
+        code: [
+          [138, "        self.joy_sub = self.create_subscription(Joy, joy_topic, self.joy_callback, 10)"]
+        ],
+        explain: `
+          <p>ROS 標準パッケージの <code class="inline">joy_node</code> が配信し、<code class="inline">field_teleop_node</code> の <code class="inline">joy_callback</code> が受け取ります。第4引数の <code class="inline">10</code> は受信キューの保持件数です。</p>
+        `
+      }
+    ]
+  },
+
+  topic_yaw: {
+    title: "トピック通信: /imu/yaw_rad",
+    path: "std_msgs/msg/Float64 : imu_serial_node -> field_teleop_node",
+    summary: "BNO055 から取得した現在の向きをラジアン単位で運ぶトピックです。",
+    blocks: [
+      {
+        title: "送信側: imu_serial_node.py / 受信側: field_teleop_node.py",
+        lines: "imu L95 / teleop L139",
+        lang: "python",
+        code: [
+          [95, "        # imu_serial_node.py"],
+          [95, "        self.yaw_rad_pub = self.create_publisher(Float64, yaw_rad_topic, 10)"],
+          [139, ""],
+          [139, "        # field_teleop_node.py"],
+          [139, "        self.yaw_sub = self.create_subscription(Float64, yaw_rad_topic, self.yaw_callback, 10)"]
+        ],
+        explain: `
+          <p><code class="inline">imu_serial_node</code> が度からラジアンへ変換した値を配信し、<code class="inline">field_teleop_node</code> が操縦者視点の座標回転と向き維持に使います。</p>
+        `
+      }
+    ]
+  },
+
+  topic_reset: {
+    title: "トピック通信: /imu/reset_yaw",
+    path: "std_msgs/msg/Empty : field_teleop_node -> imu_serial_node",
+    summary: "現在のロボットの向きを 0 度としてリセットするための合図トピックです。中身のデータを持たない Empty 型を使います。",
+    blocks: [
+      {
+        title: "送信側: field_teleop_node.py / 受信側: imu_serial_node.py",
+        lines: "teleop L131 / imu L98-L103",
+        lang: "python",
+        code: [
+          [131, "        # field_teleop_node.py"],
+          [131, "        self.reset_yaw_pub = self.create_publisher(Empty, reset_yaw_topic, 10)"],
+          [98, ""],
+          [98, "        # imu_serial_node.py"],
+          [98, "        self.reset_sub = self.create_subscription("],
+          [99, "            Empty, reset_yaw_topic, self.reset_yaw_callback, 10"],
+          [103, "        )"]
+        ],
+        explain: `
+          <p>ボタンまたは Web 画面からリセットが押されると空メッセージが飛び、<code class="inline">imu_serial_node</code> が ESP32-S3 へ <code class="inline">'z'</code> を送信します。</p>
+        `
+      }
+    ]
+  },
+
+  topic_cmd_vel: {
+    title: "トピック通信: /cmd_vel",
+    path: "geometry_msgs/msg/Twist : field_teleop_node -> omni_drive_node",
+    summary: "ロボット座標系での目標速度 vx [m/s]、vy [m/s]、omega [rad/s] を運ぶ中核トピックです。",
+    blocks: [
+      {
+        title: "送信側: field_teleop_node.py / 受信側: omni_drive_node.py",
+        lines: "teleop L130 / drive L70-L75",
+        lang: "python",
+        code: [
+          [130, "        # field_teleop_node.py"],
+          [130, "        self.cmd_vel_pub = self.create_publisher(Twist, cmd_vel_topic, 10)"],
+          [70, ""],
+          [70, "        # omni_drive_node.py"],
+          [70, "        self.cmd_vel_sub = self.create_subscription("],
+          [71, "            Twist, self.cmd_vel_topic, self.cmd_vel_callback, 10"],
+          [75, "        )"]
+        ],
+        explain: `
+          <p>ここが「操縦側」と「モーター駆動側」の境界線です。将来、手動操縦から自動走行へ切り替える場合も、自動ノードが同じ <code class="inline">/cmd_vel</code> を流せば <code class="inline">omni_drive_node</code> をそのまま使えます。</p>
+        `
+      }
+    ]
+  },
+
+  topic_can: {
+    title: "ハードウェア通信: USB-CAN",
+    path: "python-can / ah_python_can : omni_drive_node -> ESP32",
+    summary: "PC 上の omni_drive_node から、モーター制御用 ESP32 へ 4輪の目標速度 [rps] と PID ゲインを送信する通信路です。",
+    blocks: [
+      {
+        title: "CAN バスの接続と自動再送スレッド開始",
+        lines: "omni_drive_node.py L46, L164",
+        lang: "python",
+        code: [
+          [46, "            self.bus = can.Bus(interface=self.can_interface, channel=self.can_channel)"],
+          [164, "        ahcan.start_resend(self.bus)"]
+        ],
+        explain: `
+          <p><code class="inline">ah_robocon_libs</code> の <code class="inline">ah_python_can</code> を使い、目標速度や設定値を一定周期で自動再送しながら ESP32 へ送ります。詳細は Step 4 で扱います。</p>
+        `
+      }
+    ]
+  },
+
+  aux: {
+    title: "補助ツール: web_visualizer_node / wheel_diag_node",
+    path: "web_visualizer_node.py 604行 / wheel_diag_node.py 555行",
+    summary: "ブラウザで姿勢やタイヤ速度を見る画面と、4輪を個別に回して確認する診断ツールです。走行ロジックの本体ではありません。",
+    blocks: [
+      {
+        title: "コード全体の内訳",
+        lines: "ファイル行数一覧",
+        lang: "python",
+        code: [
+          [1, "# 走行の中核 5ファイル / 合計 1,228行"],
+          [2, "#   imu_serial_node.py    235行"],
+          [3, "#   field_teleop_node.py  345行"],
+          [4, "#   heading_controller.py 130行"],
+          [5, "#   omni_kinematics.py    147行"],
+          [6, "#   omni_drive_node.py    371行"],
+          [7, ""],
+          [8, "# 補助ツール 2ファイル / 合計 1,159行"],
+          [9, "#   web_visualizer_node.py 604行"],
+          [10, "#   wheel_diag_node.py     555行"]
+        ],
+        explain: `
+          <p>全体の約半分はブラウザ表示と診断 UI のコードです。まずは走行の中核 5 ファイルを優先して読み進めます。</p>
+        `
+      }
+    ]
+  }
+};
+
+const detailPane = document.getElementById("detail-pane");
+
+function renderDetail(id) {
+  const item = DATA[id];
+  if (!item) return;
+
+  document.querySelectorAll(".svg-node[data-id], .svg-edge[data-id]").forEach(el => {
+    el.classList.toggle("active", el.dataset.id === id);
+  });
+
+  const blocksHtml = item.blocks.map(b => {
+    const codeHtml = CodeGuide.renderCodeHtml(b.code, b.lang || "python");
+    return `
+      <div class="block-card">
+        <div class="block-head">
+          <span class="block-title">${CodeGuide.escapeHtml(b.title)}</span>
+          <span class="block-lines">${CodeGuide.escapeHtml(b.lines)}</span>
+        </div>
+        <div class="code-col"><pre>${codeHtml}</pre></div>
+        <div class="explain-col">${b.explain}</div>
+      </div>
+    `;
+  }).join("");
+
+  detailPane.innerHTML = `
+    <div class="detail-header">
+      <h2>${CodeGuide.escapeHtml(item.title)}</h2>
+      <div class="filepath">${CodeGuide.escapeHtml(item.path)}</div>
+      <p class="summary-text">${CodeGuide.escapeHtml(item.summary)}</p>
+    </div>
+    <div class="ident-bar" id="ident-bar"></div>
+    ${blocksHtml}
+  `;
+
+  CodeGuide.applyIdentHighlight(detailPane, null);
+}
+
+document.querySelectorAll(".svg-node[data-id], .svg-edge[data-id]").forEach(el => {
+  el.addEventListener("click", () => renderDetail(el.dataset.id));
+});
+
+CodeGuide.setupHeaderControls();
+CodeGuide.setupIdentClick(detailPane);
+renderDetail("launch");
+</script>
+</body>
+</html>

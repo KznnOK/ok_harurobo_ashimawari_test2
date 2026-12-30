@@ -18,6 +18,7 @@ from harurobo_asimawari.omni_kinematics import (
     apply_deadzone,
     field_to_robot_velocity,
     forward_kinematics_x_omni_rps,
+    limit_linear_velocity,
     OmniKinematics,
 )
 from harurobo_asimawari.web_visualizer_node import VisualizerState, WebVisualizerNode
@@ -280,6 +281,22 @@ class TestOmniDrive(unittest.TestCase):
             self.assertTrue(
                 math.isclose(teleop.heading_ctrl.target_yaw_rad, 0.0, abs_tol=1e-6)
             )
+
+            # cardinal_only=True のときは斜め入力が大きい方の1軸(前後または左右)のみになる
+            teleop.cardinal_only = True
+            joy_diag_x = Joy()
+            joy_diag_x.axes = [0.4, 0.8, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+            joy_diag_x.buttons = [0] * 14
+            teleop.joy_callback(joy_diag_x)
+            self.assertGreater(published[-1].linear.x, 0.5)
+            self.assertEqual(published[-1].linear.y, 0.0)
+
+            joy_diag_y = Joy()
+            joy_diag_y.axes = [-0.9, 0.3, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+            joy_diag_y.buttons = [0] * 14
+            teleop.joy_callback(joy_diag_y)
+            self.assertEqual(published[-1].linear.x, 0.0)
+            self.assertLess(published[-1].linear.y, -0.5)
         finally:
             if teleop is not None:
                 teleop.destroy_node()
@@ -620,9 +637,34 @@ class TestOmniDrive(unittest.TestCase):
         with open(yaml_path, encoding='utf-8') as f:
             cfg = yaml.safe_load(f)
 
-        expected = [0x050, 0x052, 0x051, 0x053]
+        expected = [0x052, 0x050, 0x051, 0x053]
         for section in ('omni_drive_node', 'web_visualizer_node', 'wheel_diag_node'):
             self.assertEqual(cfg[section]['ros__parameters']['motor_ids'], expected)
+        self.assertEqual(
+            cfg['omni_drive_node']['ros__parameters']['wheel_vel_signs'],
+            [1.0, 1.0, 1.0, 1.0],
+        )
+        self.assertEqual(cfg['field_teleop_node']['ros__parameters']['max_linear_accel_mps2'], 4.0)
+        self.assertEqual(cfg['field_teleop_node']['ros__parameters']['max_linear_decel_mps2'], 3.5)
+
+    def test_limit_linear_velocity_accel_and_decel(self):
+        # 加速制限: 4.0 m/s^2 * 0.02s = 0.08 m/s ずつ増加
+        vx, vy = limit_linear_velocity(0.0, 0.0, 1.0, 0.0, 0.02, 4.0, 3.5)
+        self.assertTrue(math.isclose(vx, 0.08, abs_tol=1e-6))
+        self.assertEqual(vy, 0.0)
+
+        # 減速制限: 3.5 m/s^2 * 0.02s = 0.07 m/s ずつ減少 (急停止の衝撃緩和)
+        vx, vy = limit_linear_velocity(1.0, 0.0, 0.0, 0.0, 0.02, 4.0, 3.5)
+        self.assertTrue(math.isclose(vx, 0.93, abs_tol=1e-6))
+        self.assertEqual(vy, 0.0)
+
+        # 残りが 1 ステップ未満ならピッタリ目標へ到達
+        vx, vy = limit_linear_velocity(0.05, 0.0, 0.0, 0.0, 0.02, 4.0, 3.5)
+        self.assertEqual((vx, vy), (0.0, 0.0))
+
+        # 0.0 指定で無効化
+        vx, vy = limit_linear_velocity(1.0, 0.0, 0.0, 0.0, 0.02, 0.0, 0.0)
+        self.assertEqual((vx, vy), (0.0, 0.0))
 
     def test_omni_drive_auto_idle_stop_and_resume(self):
         channel = 'test_omni_idle_stop_v1'

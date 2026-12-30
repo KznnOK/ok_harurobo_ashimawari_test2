@@ -156,9 +156,29 @@
       <div class="row">
         <button id="btnToggleMode" class="primary">操縦者視点 ⇄ 機体視点</button>
         <button id="btnToggleHH">ヘディングホールド: ON</button>
+        <button id="btnToggleCardinal">斜め禁止(前後左右のみ): OFF</button>
         <button id="btnImuZero">IMU ゼロリセット (z)</button>
         <button id="btnFlipImu">IMU 符号反転 (+1)</button>
       </div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>1.5. テストログ記録 (50Hz CSV)</span>
+        <span id="logBadge" class="badge">待機中</span>
+      </h3>
+      <div class="row" style="margin-top:0;">
+        <input id="logTag" type="text" value="straight" placeholder="テスト名 (例: straight / turn90)" style="flex:1; min-width:120px; background:#0f172a; color:#e2e8f0; border:1px solid #475569; border-radius:6px; padding:5px 8px; font-size:12px;" />
+        <button id="btnLogStart" class="primary">記録開始</button>
+        <button id="btnLogStop">記録停止</button>
+      </div>
+      <div class="row">
+        <button type="button" class="tag-preset" data-tag="straight_fwd">直進(前)</button>
+        <button type="button" class="tag-preset" data-tag="straight_side">直進(横)</button>
+        <button type="button" class="tag-preset" data-tag="turn90_ccw">90°左旋回</button>
+        <button type="button" class="tag-preset" data-tag="turn90_cw">90°右旋回</button>
+      </div>
+      <div class="hint" id="logInfo" style="margin-top:6px;">保存先: ~/robocon/harurobo2026_asimawari/logs/</div>
     </div>
 
     <div class="card">
@@ -243,6 +263,30 @@
         body: JSON.stringify({ heading_hold: next }),
       });
     });
+    document.getElementById("btnToggleCardinal").addEventListener("click", () => {
+      const next = !(latestState ? latestState.cardinal_only : false);
+      fetch("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cardinal_only: next }),
+      });
+    });
+    document.getElementById("btnLogStart").addEventListener("click", () => {
+      const tag = document.getElementById("logTag").value || "run";
+      fetch("/api/log/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tag }),
+      });
+    });
+    document.getElementById("btnLogStop").addEventListener("click", () =>
+      fetch("/api/log/stop", { method: "POST", body: "{}" })
+    );
+    document.querySelectorAll(".tag-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("logTag").value = btn.dataset.tag;
+      });
+    });
     document.getElementById("btnFlipImu").addEventListener("click", () => {
       const cur = latestState ? latestState.imu_sign : 1.0;
       fetch("/api/mode", {
@@ -302,6 +346,25 @@
         `IMU 符号反転 (${s.imu_sign > 0 ? "+1" : "-1"})`;
       document.getElementById("btnToggleHH").textContent =
         `ヘディングホールド: ${s.heading_hold ? "ON" : "OFF"}`;
+      const btnCardinal = document.getElementById("btnToggleCardinal");
+      btnCardinal.textContent = `斜め禁止(前後左右のみ): ${s.cardinal_only ? "ON" : "OFF"}`;
+      btnCardinal.className = s.cardinal_only ? "primary" : "";
+
+      if (s.logger) {
+        const logBadge = document.getElementById("logBadge");
+        const logInfo = document.getElementById("logInfo");
+        if (s.logger.active) {
+          logBadge.textContent = `記録中 (${s.logger.elapsed_sec.toFixed(1)}s / ${s.logger.rows}行)`;
+          logBadge.className = "badge err";
+          logInfo.textContent = `記録中: ${s.logger.file}`;
+        } else {
+          logBadge.textContent = "待機中";
+          logBadge.className = "badge";
+          logInfo.textContent = s.logger.last_file
+            ? `直近保存: ~/robocon/harurobo2026_asimawari/logs/${s.logger.last_file} (${s.logger.rows}行)`
+            : "保存先: ~/robocon/harurobo2026_asimawari/logs/";
+        }
+      }
 
       document.getElementById("valImuYaw").textContent =
         `${s.imu_health.yaw_deg.toFixed(1)} / ${s.target_yaw_deg.toFixed(1)} deg`;

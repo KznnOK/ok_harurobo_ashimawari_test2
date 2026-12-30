@@ -6,7 +6,11 @@ from typing import Optional
 
 from geometry_msgs.msg import Twist
 from harurobo_asimawari.heading_controller import HeadingController
-from harurobo_asimawari.omni_kinematics import apply_deadzone, field_to_robot_velocity
+from harurobo_asimawari.omni_kinematics import (
+    apply_deadzone,
+    field_to_robot_velocity,
+    limit_linear_velocity,
+)
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Joy
@@ -22,6 +26,8 @@ class FieldTeleopNode(Node):
         self.declare_parameter('use_field_centric', True)
         self.declare_parameter('max_linear_vel_mps', 1.0)
         self.declare_parameter('max_angular_vel_radps', 2.0)
+        self.declare_parameter('max_linear_accel_mps2', 0.0)
+        self.declare_parameter('max_linear_decel_mps2', 0.0)
         self.declare_parameter('control_rate_hz', 50.0)
 
         self.declare_parameter('joy_topic', '/joy')
@@ -35,6 +41,8 @@ class FieldTeleopNode(Node):
         self.declare_parameter('slow_mode_state_topic', '/teleop/slow_mode')
         self.declare_parameter('target_yaw_deg_topic', '/teleop/target_yaw_deg')
         self.declare_parameter('turning_90_state_topic', '/teleop/turning_90')
+        self.declare_parameter('set_cardinal_only_topic', '/teleop/set_cardinal_only')
+        self.declare_parameter('cardinal_only_state_topic', '/teleop/cardinal_only')
 
         self.declare_parameter('axis_x', 1)
         self.declare_parameter('axis_y', 0)
@@ -43,6 +51,8 @@ class FieldTeleopNode(Node):
         self.declare_parameter('invert_y', False)
         self.declare_parameter('invert_omega', False)
         self.declare_parameter('deadzone', 0.1)
+        # true: 斜め移動を無効化し、前後または左右の大きい方1軸のみで移動する
+        self.declare_parameter('cardinal_only', False)
 
         # 低速モード (R1 押下中のみ slow_scale 倍)
         self.declare_parameter('slow_button', 5)
@@ -66,6 +76,8 @@ class FieldTeleopNode(Node):
         self.use_field_centric = bool(self.get_parameter('use_field_centric').value)
         self.max_linear_vel_mps = float(self.get_parameter('max_linear_vel_mps').value)
         self.max_angular_vel_radps = float(self.get_parameter('max_angular_vel_radps').value)
+        self.max_linear_accel_mps2 = float(self.get_parameter('max_linear_accel_mps2').value)
+        self.max_linear_decel_mps2 = float(self.get_parameter('max_linear_decel_mps2').value)
         control_rate_hz = float(self.get_parameter('control_rate_hz').value)
 
         joy_topic = str(self.get_parameter('joy_topic').value)
@@ -79,6 +91,8 @@ class FieldTeleopNode(Node):
         slow_state_topic = str(self.get_parameter('slow_mode_state_topic').value)
         target_yaw_topic = str(self.get_parameter('target_yaw_deg_topic').value)
         turning_90_topic = str(self.get_parameter('turning_90_state_topic').value)
+        set_cardinal_topic = str(self.get_parameter('set_cardinal_only_topic').value)
+        cardinal_state_topic = str(self.get_parameter('cardinal_only_state_topic').value)
 
         self.axis_x = int(self.get_parameter('axis_x').value)
         self.axis_y = int(self.get_parameter('axis_y').value)
@@ -87,6 +101,7 @@ class FieldTeleopNode(Node):
         self.invert_y = bool(self.get_parameter('invert_y').value)
         self.invert_omega = bool(self.get_parameter('invert_omega').value)
         self.deadzone = float(self.get_parameter('deadzone').value)
+        self.cardinal_only = bool(self.get_parameter('cardinal_only').value)
 
         self.slow_button = int(self.get_parameter('slow_button').value)
         self.slow_scale = float(self.get_parameter('slow_scale').value)
@@ -107,6 +122,8 @@ class FieldTeleopNode(Node):
         self._has_joy = False
         self._vx_input = 0.0
         self._vy_input = 0.0
+        self._vx_cmd = 0.0
+        self._vy_cmd = 0.0
         self._omega_manual = 0.0
         self.slow_mode_active = False
 
@@ -121,6 +138,7 @@ class FieldTeleopNode(Node):
         self.slow_state_pub = self.create_publisher(Bool, slow_state_topic, 10)
         self.target_yaw_pub = self.create_publisher(Float64, target_yaw_topic, 10)
         self.turning_90_pub = self.create_publisher(Bool, turning_90_topic, 10)
+        self.cardinal_state_pub = self.create_publisher(Bool, cardinal_state_topic, 10)
 
         self.joy_sub = self.create_subscription(Joy, joy_topic, self.joy_callback, 10)
         self.yaw_sub = self.create_subscription(Float64, yaw_rad_topic, self.yaw_callback, 10)
@@ -142,6 +160,12 @@ class FieldTeleopNode(Node):
             self.set_heading_hold_callback,
             10,
         )
+        self.set_cardinal_sub = self.create_subscription(
+            Bool,
+            set_cardinal_topic,
+            self.set_cardinal_only_callback,
+            10,
+        )
 
         period = 1.0 / max(1.0, control_rate_hz)
         self.control_timer = self.create_timer(period, self.control_step)
@@ -150,6 +174,7 @@ class FieldTeleopNode(Node):
         self.get_logger().info(
             f'FieldTeleopNode started (field_centric={self.use_field_centric}, '
             f'heading_hold={self.heading_ctrl.heading_hold_enabled}, '
+            f'cardinal_only={self.cardinal_only}, '
             f'slow_button={self.slow_button}, slow_scale={self.slow_scale}, '
             f'dpad_turn_axis={self.dpad_turn_axis})'
         )
@@ -171,6 +196,10 @@ class FieldTeleopNode(Node):
         msg_turn.data = self.heading_ctrl.is_turning_90
         self.turning_90_pub.publish(msg_turn)
 
+        msg_cardinal = Bool()
+        msg_cardinal.data = self.cardinal_only
+        self.cardinal_state_pub.publish(msg_cardinal)
+
         if self.heading_ctrl.target_yaw_rad is not None:
             msg_ty = Float64()
             msg_ty.data = math.degrees(self.heading_ctrl.target_yaw_rad)
@@ -188,6 +217,13 @@ class FieldTeleopNode(Node):
         self._publish_status_topics()
         self.get_logger().info(
             f'Switched heading hold: enabled={self.heading_ctrl.heading_hold_enabled}'
+        )
+
+    def set_cardinal_only_callback(self, msg: Bool) -> None:
+        self.cardinal_only = bool(msg.data)
+        self._publish_status_topics()
+        self.get_logger().info(
+            f'Switched cardinal_only mode: enabled={self.cardinal_only}'
         )
 
     def on_reset_yaw_topic(self, _msg: Empty) -> None:
@@ -251,8 +287,16 @@ class FieldTeleopNode(Node):
         self.slow_mode_active = self._is_button_pressed(msg, self.slow_button)
         scale = self.slow_scale if self.slow_mode_active else 1.0
 
-        self._vx_input = self._get_axis(msg, self.axis_x, self.invert_x) * self.max_linear_vel_mps * scale
-        self._vy_input = self._get_axis(msg, self.axis_y, self.invert_y) * self.max_linear_vel_mps * scale
+        raw_x = self._get_axis(msg, self.axis_x, self.invert_x)
+        raw_y = self._get_axis(msg, self.axis_y, self.invert_y)
+        if self.cardinal_only:
+            if abs(raw_x) >= abs(raw_y):
+                raw_y = 0.0
+            else:
+                raw_x = 0.0
+
+        self._vx_input = raw_x * self.max_linear_vel_mps * scale
+        self._vy_input = raw_y * self.max_linear_vel_mps * scale
         self._omega_manual = (
             self._get_axis(msg, self.axis_omega, self.invert_omega)
             * self.max_angular_vel_radps
@@ -264,24 +308,34 @@ class FieldTeleopNode(Node):
     def control_step(self) -> None:
         """現在のスティック入力と IMU ヨー角から /cmd_vel を計算して配信する."""
         now = time.monotonic()
-        dt = now - self._last_step_time
+        dt = min(0.1, max(0.0, now - self._last_step_time))
         self._last_step_time = now
 
         if not self._has_joy and not self.heading_ctrl.is_turning_90:
             return
 
+        self._vx_cmd, self._vy_cmd = limit_linear_velocity(
+            self._vx_cmd,
+            self._vy_cmd,
+            self._vx_input,
+            self._vy_input,
+            dt,
+            self.max_linear_accel_mps2,
+            self.max_linear_decel_mps2,
+        )
+
         yaw_for_field = self.current_yaw_rad if self.current_yaw_rad is not None else 0.0
         if self.use_field_centric:
             vx_robot, vy_robot = field_to_robot_velocity(
-                self._vx_input,
-                self._vy_input,
+                self._vx_cmd,
+                self._vy_cmd,
                 yaw_for_field,
             )
         else:
-            vx_robot, vy_robot = self._vx_input, self._vy_input
+            vx_robot, vy_robot = self._vx_cmd, self._vy_cmd
 
         was_turning = self.heading_ctrl.is_turning_90
-        is_translating = abs(self._vx_input) > 1e-6 or abs(self._vy_input) > 1e-6
+        is_translating = abs(self._vx_cmd) > 1e-6 or abs(self._vy_cmd) > 1e-6
         omega = self.heading_ctrl.compute_omega(
             self._omega_manual,
             self.current_yaw_rad,

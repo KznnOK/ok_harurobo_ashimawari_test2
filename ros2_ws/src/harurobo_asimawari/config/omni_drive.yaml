@@ -16,6 +16,8 @@ field_teleop_node:
     use_field_centric: true
     max_linear_vel_mps: 1.0     # 最大並進速度 [m/s]
     max_angular_vel_radps: 2.0  # 最大旋回角速度 [rad/s]
+    max_linear_accel_mps2: 4.0  # 並進加速度上限 [m/s^2] (急発進のスリップ抑止、0 で無効)
+    max_linear_decel_mps2: 0.0  # 並進減速度上限 [m/s^2] (0 で無効: スティックを離した瞬間に即 0 指令でブレーキ)
     control_rate_hz: 50.0       # 角度制御・/cmd_vel 配信周期 [Hz]
 
     joy_topic: "/joy"
@@ -30,6 +32,7 @@ field_teleop_node:
     invert_y: false
     invert_omega: false
     deadzone: 0.1               # スティックの微小ブレを無視する閾値 (0.0~1.0)
+    cardinal_only: false        # true: 斜め移動なし（前後または左右のみ） / false: 全方向（斜めあり）
 
     # 低速モード (R1 を押している間だけ slow_scale 倍)
     slow_button: 5              # DualShock 4: R1
@@ -59,11 +62,15 @@ omni_drive_node:
 
     # DC モーター版 (dc_motor_ctrl) の CAN ID: ESP32_ID + モーター番号 (0~3)
     # 順番は wheel_angles_deg と対応: [FL(左前), RL(左後ろ), RR(右後ろ), FR(右前)]
-    # 実機配線では RL=0x052, RR=0x051 のため、ソフト側で位置対応を合わせている
-    motor_ids: [0x050, 0x052, 0x051, 0x053]
+    # 実測配置 (前=ESP32側, 後=エアシリ側, 左=IMU側, 右=リポチェッカー側):
+    #   FL=0x052, RL=0x050, RR=0x051, FR=0x053 (4輪とも +rps で反時計回り)
+    motor_ids: [0x052, 0x050, 0x051, 0x053]
 
-    # モーターの回転方向 (0: 正転, 1: 反転)
+    # モーターの回転方向 (0: 正転, 1: 反転。ESP32 側の出力のみ反転するため、PID が正常な輪は 0 のまま)
     motor_rot_dirs: [0, 0, 0, 0]
+
+    # 高レイヤー側の指令速度符号 ([FL, RL, RR, FR])。4輪とも +rps で反時計回りのためすべて +1.0
+    wheel_vel_signs: [1.0, 1.0, 1.0, 1.0]
 
     # 速度 PID ゲイン (0x050 の pid_tuner 結果を 4 輪共通ベースとして設定)
     vel_pid_p: [40.711, 40.711, 40.711, 40.711]
@@ -89,7 +96,7 @@ web_visualizer_node:
     wheel_radius_m: 0.0625
     robot_radius_m: 0.258
     gear_ratio: 1.0
-    motor_ids: [0x050, 0x052, 0x051, 0x053]
+    motor_ids: [0x052, 0x050, 0x051, 0x053]
     axis_x: 1
     axis_y: 0
     axis_omega: 2
@@ -101,7 +108,7 @@ wheel_diag_node:
     can_channel: "can0"
     http_host: "0.0.0.0"      # WSL2 なら http://localhost:8766、Khadas なら http://<IP>:8766
     http_port: 8766
-    motor_ids: [0x050, 0x052, 0x051, 0x053]
+    motor_ids: [0x052, 0x050, 0x051, 0x053]
     motor_rot_dirs: [0, 0, 0, 0]
     vel_pid_p: [40.711, 40.711, 40.711, 40.711]
     vel_pid_i: [4138.3, 4138.3, 4138.3, 4138.3]

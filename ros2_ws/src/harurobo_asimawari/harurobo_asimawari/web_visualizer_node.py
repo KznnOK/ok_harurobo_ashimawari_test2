@@ -1,10 +1,13 @@
 """ROS 2 トピック (/wheel_rps, /imu/*, /joy, /cmd_vel) をブラウザで 2D 可視化・操作するノード."""
 
 import collections
+import csv
+from datetime import datetime
 import http.server
 import json
 import math
 import os
+import re
 import socketserver
 import threading
 import time
@@ -47,6 +50,7 @@ class VisualizerState:
 
         self.field_centric = True
         self.heading_hold = True
+        self.cardinal_only = False
         self.slow_mode = False
         self.turning_90 = False
         self.target_yaw_deg = 0.0
@@ -54,6 +58,12 @@ class VisualizerState:
         self.diag_active = False
         self.diag_snapshot: Optional[Dict] = None
         self.last_diag_time: Optional[float] = None
+
+        self.log_active = False
+        self.log_file_path = ''
+        self.log_rows = 0
+        self.log_elapsed_sec = 0.0
+        self.last_log_file_path = ''
 
         self.x = 0.0
         self.y = 0.0
@@ -175,6 +185,58 @@ class VisualizerState:
         with self.lock:
             self.heading_hold = bool(enabled)
 
+    def set_cardinal_only(self, enabled: bool) -> None:
+        with self.lock:
+            self.cardinal_only = bool(enabled)
+
+    def set_log_status(
+        self,
+        active: bool,
+        file_path: str,
+        rows: int,
+        elapsed_sec: float,
+    ) -> None:
+        with self.lock:
+            self.log_active = bool(active)
+            self.log_file_path = str(file_path)
+            self.log_rows = int(rows)
+            self.log_elapsed_sec = float(elapsed_sec)
+            if file_path:
+                self.last_log_file_path = str(file_path)
+
+    def log_row_values(self, elapsed_sec: float) -> List:
+        with self.lock:
+            imu_yaw_deg = math.degrees(self.imu_yaw_rad)
+            yaw_err_deg = math.degrees(
+                _wrap_rad(math.radians(self.target_yaw_deg) - self.imu_yaw_rad)
+            )
+            return [
+                f'{elapsed_sec:.4f}',
+                f'{self.joy_x:.4f}',
+                f'{self.joy_y:.4f}',
+                f'{self.joy_omega:.4f}',
+                1 if self.cardinal_only else 0,
+                1 if self.field_centric else 0,
+                1 if self.heading_hold else 0,
+                1 if self.slow_mode else 0,
+                1 if self.turning_90 else 0,
+                f'{imu_yaw_deg:.3f}',
+                self.imu_status,
+                f'{self.target_yaw_deg:.3f}',
+                f'{yaw_err_deg:.3f}',
+                f'{self.cmd_vx:.4f}',
+                f'{self.cmd_vy:.4f}',
+                f'{self.cmd_wz:.4f}',
+                f'{self.wheel_rps[0]:.4f}',
+                f'{self.wheel_rps[1]:.4f}',
+                f'{self.wheel_rps[2]:.4f}',
+                f'{self.wheel_rps[3]:.4f}',
+                f'{self.vx:.4f}',
+                f'{self.vy:.4f}',
+                f'{self.wz:.4f}',
+                f'{self.slip:.4f}',
+            ]
+
     def set_slow_mode(self, active: bool) -> None:
         with self.lock:
             self.slow_mode = bool(active)
@@ -274,12 +336,24 @@ class VisualizerState:
             return {
                 'field_centric': self.field_centric,
                 'heading_hold': self.heading_hold,
+                'cardinal_only': self.cardinal_only,
                 'slow_mode': self.slow_mode,
                 'turning_90': self.turning_90,
                 'target_yaw_deg': round(self.target_yaw_deg, 1),
                 'imu_sign': self.imu_sign,
                 'diag_active': self.diag_active,
                 'imu_connected': imu_fresh,
+                'logger': {
+                    'active': self.log_active,
+                    'file': os.path.basename(self.log_file_path) if self.log_file_path else '',
+                    'last_file': (
+                        os.path.basename(self.last_log_file_path)
+                        if self.last_log_file_path
+                        else ''
+                    ),
+                    'rows': self.log_rows,
+                    'elapsed_sec': round(self.log_elapsed_sec, 1),
+                },
                 'pose': {
                     'x': round(self.x, 4),
                     'y': round(self.y, 4),
@@ -356,8 +430,11 @@ class WebVisualizerNode(Node):
         self.declare_parameter('axis_x', 1)
         self.declare_parameter('axis_y', 0)
         self.declare_parameter('axis_omega', 2)
+        default_log_dir = os.path.expanduser('~/robocon/harurobo2026_asimawari/logs')
+        self.declare_parameter('log_dir', default_log_dir)
 
         self.http_host = str(self.get_parameter('http_host').value)
+        self.log_dir = str(self.get_parameter('log_dir').value)
         self.http_port = (
             int(self.get_parameter('http_port').value)
             if http_port is None
@@ -383,6 +460,7 @@ class WebVisualizerNode(Node):
         self.create_subscription(Joy, '/joy', self._on_joy, 10)
         self.create_subscription(Bool, '/teleop/field_centric', self._on_field_centric, 10)
         self.create_subscription(Bool, '/teleop/heading_hold', self._on_heading_hold, 10)
+        self.create_subscription(Bool, '/teleop/cardinal_only', self._on_cardinal_only, 10)
         self.create_subscription(Bool, '/teleop/slow_mode', self._on_slow_mode, 10)
         self.create_subscription(Bool, '/teleop/turning_90', self._on_turning_90, 10)
         self.create_subscription(Float64, '/teleop/target_yaw_deg', self._on_target_yaw_deg, 10)
@@ -393,8 +471,17 @@ class WebVisualizerNode(Node):
         self.reset_yaw_pub = self.create_publisher(Empty, '/imu/reset_yaw', 10)
         self.set_fc_pub = self.create_publisher(Bool, '/teleop/set_field_centric', 10)
         self.set_hh_pub = self.create_publisher(Bool, '/teleop/set_heading_hold', 10)
+        self.set_cardinal_pub = self.create_publisher(Bool, '/teleop/set_cardinal_only', 10)
         self.set_yaw_sign_pub = self.create_publisher(Float64, '/imu/set_yaw_sign', 10)
         self.diag_cmd_pub = self.create_publisher(String, '/diag/cmd', 10)
+
+        self._log_lock = threading.Lock()
+        self._log_fp = None
+        self._log_writer = None
+        self._log_start_mono = 0.0
+        self._log_rows = 0
+        self._log_path = ''
+        self._log_timer = self.create_timer(0.02, self._log_step)
 
         self._server: Optional[_ThreadedHTTPServer] = None
         self._http_thread: Optional[threading.Thread] = None
@@ -448,6 +535,69 @@ class WebVisualizerNode(Node):
 
     def _on_heading_hold(self, msg: Bool) -> None:
         self.state.set_heading_hold(msg.data)
+
+    def _on_cardinal_only(self, msg: Bool) -> None:
+        self.state.set_cardinal_only(msg.data)
+
+    def start_csv_log(self, tag: str = '') -> str:
+        clean_tag = re.sub(r'[^A-Za-z0-9_-]+', '_', str(tag).strip()).strip('_')
+        suffix = f'_{clean_tag}' if clean_tag else ''
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        with self._log_lock:
+            self._stop_csv_log_locked()
+            os.makedirs(self.log_dir, exist_ok=True)
+            path = os.path.join(self.log_dir, f'run_{stamp}{suffix}.csv')
+            fp = open(path, 'w', newline='', encoding='utf-8')
+            writer = csv.writer(fp)
+            writer.writerow([
+                't_sec',
+                'joy_x', 'joy_y', 'joy_omega',
+                'cardinal_only', 'field_centric', 'heading_hold', 'slow_mode', 'turning_90',
+                'imu_yaw_deg', 'imu_status', 'target_yaw_deg', 'yaw_error_deg',
+                'cmd_vx', 'cmd_vy', 'cmd_wz',
+                'wheel_fl_rps', 'wheel_rl_rps', 'wheel_rr_rps', 'wheel_fr_rps',
+                'fk_vx', 'fk_vy', 'fk_wz', 'fk_slip',
+            ])
+            fp.flush()
+            self._log_fp = fp
+            self._log_writer = writer
+            self._log_start_mono = time.monotonic()
+            self._log_rows = 0
+            self._log_path = path
+            self.state.set_log_status(True, path, 0, 0.0)
+        self.get_logger().info(f'Started CSV test log: {path}')
+        return path
+
+    def _stop_csv_log_locked(self) -> str:
+        saved = self._log_path
+        if self._log_fp is not None:
+            try:
+                self._log_fp.flush()
+                self._log_fp.close()
+            except OSError:
+                pass
+            self._log_fp = None
+            self._log_writer = None
+            elapsed = max(0.0, time.monotonic() - self._log_start_mono)
+            self.state.set_log_status(False, saved, self._log_rows, elapsed)
+            self.get_logger().info(f'Stopped CSV test log ({self._log_rows} rows): {saved}')
+        return saved
+
+    def stop_csv_log(self) -> str:
+        with self._log_lock:
+            return self._stop_csv_log_locked()
+
+    def _log_step(self) -> None:
+        with self._log_lock:
+            if self._log_writer is None or self._log_fp is None:
+                return
+            elapsed = max(0.0, time.monotonic() - self._log_start_mono)
+            row = self.state.log_row_values(elapsed)
+            self._log_writer.writerow(row)
+            self._log_rows += 1
+            if self._log_rows % 25 == 0:
+                self._log_fp.flush()
+            self.state.set_log_status(True, self._log_path, self._log_rows, elapsed)
 
     def _on_slow_mode(self, msg: Bool) -> None:
         self.state.set_slow_mode(msg.data)
@@ -538,12 +688,22 @@ class WebVisualizerNode(Node):
                         msg = Bool()
                         msg.data = enabled
                         node.set_hh_pub.publish(msg)
+                    if 'cardinal_only' in data:
+                        enabled = bool(data['cardinal_only'])
+                        node.state.set_cardinal_only(enabled)
+                        msg = Bool()
+                        msg.data = enabled
+                        node.set_cardinal_pub.publish(msg)
                     if 'imu_sign' in data:
                         sign = -1.0 if float(data['imu_sign']) < 0.0 else 1.0
                         node.state.set_imu_sign(sign)
                         msg = Float64()
                         msg.data = sign
                         node.set_yaw_sign_pub.publish(msg)
+                elif path == '/api/log/start':
+                    node.start_csv_log(str(data.get('tag', '')))
+                elif path == '/api/log/stop':
+                    node.stop_csv_log()
                 elif path == '/api/diag/enter':
                     node._publish_diag_cmd({'action': 'enter'})
                 elif path == '/api/diag/exit':
@@ -578,6 +738,7 @@ class WebVisualizerNode(Node):
         return Handler
 
     def shutdown_http(self) -> None:
+        self.stop_csv_log()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

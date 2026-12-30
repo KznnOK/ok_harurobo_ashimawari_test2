@@ -95,6 +95,7 @@ class OmniDriveNode(Node):
         self.declare_parameter('wheel_rps_topic', '/wheel_rps')
         self.declare_parameter('motor_ids', [0x050, 0x051, 0x052, 0x053])
         self.declare_parameter('motor_rot_dirs', [0, 0, 0, 0])
+        self.declare_parameter('wheel_vel_signs', [1.0, 1.0, 1.0, 1.0])
         self.declare_parameter('vel_pid_p', [40.711, 40.711, 40.711, 40.711])
         self.declare_parameter('vel_pid_i', [4138.3, 4138.3, 4138.3, 4138.3])
         self.declare_parameter('vel_pid_d', [0.0, 0.0, 0.0, 0.0])
@@ -115,6 +116,7 @@ class OmniDriveNode(Node):
         self.wheel_rps_topic = str(self.get_parameter('wheel_rps_topic').value)
         self.motor_ids = [int(v) for v in self.get_parameter('motor_ids').value]
         self.motor_rot_dirs = [int(v) for v in self.get_parameter('motor_rot_dirs').value]
+        self.wheel_vel_signs = [float(v) for v in self.get_parameter('wheel_vel_signs').value]
         self.vel_pid_p = [float(v) for v in self.get_parameter('vel_pid_p').value]
         self.vel_pid_i = [float(v) for v in self.get_parameter('vel_pid_i').value]
         self.vel_pid_d = [float(v) for v in self.get_parameter('vel_pid_d').value]
@@ -125,6 +127,7 @@ class OmniDriveNode(Node):
         n = len(self.motor_ids)
         for name, values in (
             ('motor_rot_dirs', self.motor_rot_dirs),
+            ('wheel_vel_signs', self.wheel_vel_signs),
             ('vel_pid_p', self.vel_pid_p),
             ('vel_pid_i', self.vel_pid_i),
             ('vel_pid_d', self.vel_pid_d),
@@ -157,7 +160,7 @@ class OmniDriveNode(Node):
         return False
 
     def _init_motors(self) -> None:
-        """08_python_can.md の手順どおりに再送開始 → 回転方向・PID・前送り → 速度制御モード → 0指令を送る."""
+        """08_python_can.md の手順どおりに再送開始 → 回転方向・PID・前送り → 停止モードで待機する."""
         ahcan.start_resend(self.bus)
         for motor_id, rot_dir, kp, ki, kd, ff_v, ff_a in zip(
             self.motor_ids,
@@ -174,12 +177,13 @@ class OmniDriveNode(Node):
             time.sleep(0.005)
             self._call_can(ahcan.set_ff_gain, motor_id, ff_v, ff_a, self.bus)
             time.sleep(0.005)
-            self._call_can(ahcan.set_enc_vel_mode, motor_id, self.bus)
+            self._call_can(ahcan.set_stop_mode, motor_id, self.bus)
             time.sleep(0.005)
         time.sleep(0.02)
-        self._is_idle_stopped = False
+        self._is_idle_stopped = True
         self._zero_since = None
-        self._send_wheel_velocities([0.0] * len(self.motor_ids))
+        self._last_wheel_rps = [0.0] * len(self.motor_ids)
+        self._publish_wheel_rps()
 
     def _publish_wheel_rps(self) -> None:
         if (
@@ -310,8 +314,8 @@ class OmniDriveNode(Node):
                 for motor_id in self.motor_ids:
                     self._call_can(ahcan.set_enc_vel_mode, motor_id, self.bus)
                 self._is_idle_stopped = False
-            for motor_id, rps in zip(self.motor_ids, wheel_rps):
-                self._call_can(ahcan.set_goal_vel, motor_id, rps, self.bus)
+            for motor_id, rps, sign in zip(self.motor_ids, wheel_rps, self.wheel_vel_signs):
+                self._call_can(ahcan.set_goal_vel, motor_id, rps * sign, self.bus)
         else:
             if self._zero_since is None:
                 self._zero_since = time.monotonic()

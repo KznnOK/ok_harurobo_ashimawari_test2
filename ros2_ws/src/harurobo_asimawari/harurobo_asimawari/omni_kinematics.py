@@ -34,6 +34,41 @@ def field_to_robot_velocity(
     return vx_robot, vy_robot
 
 
+def limit_linear_velocity(
+    cur_vx: float,
+    cur_vy: float,
+    target_vx: float,
+    target_vy: float,
+    dt: float,
+    max_accel_mps2: float,
+    max_decel_mps2: float,
+) -> Tuple[float, float]:
+    """2D 並進速度の変化率（加速度・減速度）を制限し、急発進・急停止の揺れを抑える.
+
+    max_accel_mps2 / max_decel_mps2 が 0 以下のときはその方向の制限を無効化する。
+    """
+    if dt <= 0.0:
+        return cur_vx, cur_vy
+    dvx = target_vx - cur_vx
+    dvy = target_vy - cur_vy
+    dv = math.hypot(dvx, dvy)
+    if dv <= 1e-9:
+        return target_vx, target_vy
+
+    cur_speed = math.hypot(cur_vx, cur_vy)
+    target_speed = math.hypot(target_vx, target_vy)
+    is_decelerating = target_speed < cur_speed - 1e-6
+    limit = max_decel_mps2 if is_decelerating else max_accel_mps2
+    if limit <= 0.0:
+        return target_vx, target_vy
+
+    max_step = limit * dt
+    if dv <= max_step:
+        return target_vx, target_vy
+    scale = max_step / dv
+    return cur_vx + dvx * scale, cur_vy + dvy * scale
+
+
 class OmniKinematics:
     """4輪オムニ（任意配置角対応）の逆運動学計算クラス.
 

@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Step 1: 入力処理と実コード</title>
+<link rel="stylesheet" href="./guide.css">
+<style>
+  .nav-tabs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .tab-btn {
+    flex: 1;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.83rem;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+  }
+  .tab-btn.active {
+    border-color: var(--accent);
+    background: var(--accent-surface);
+  }
+  .tab-sub {
+    display: block;
+    font-size: 0.74rem;
+    font-weight: 400;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  .toc-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 14px 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .toc-list li {
+    border-bottom: 1px solid var(--border);
+  }
+  .toc-list li:last-child { border-bottom: none; }
+  .toc-link {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 11px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 0.82rem;
+  }
+  .toc-link:hover {
+    background: var(--surface-strong);
+  }
+  .toc-ln {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.74rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .sim-box {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .sim-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    margin: 0 0 8px 0;
+  }
+  .sim-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .sim-input {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.78rem;
+    margin-bottom: 8px;
+  }
+  .sim-out {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.78rem;
+    white-space: pre-wrap;
+  }
+  .sim-out.ok { border-color: var(--topic); }
+  .sim-out.ng { border-color: var(--config); }
+  .explain-col h4 {
+    margin: 12px 0 6px 0;
+    font-size: 0.86rem;
+    color: var(--text);
+  }
+  .explain-col h4:first-child {
+    margin-top: 0;
+  }
+  .mini-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0 10px 0;
+    font-size: 0.82rem;
+  }
+  .mini-table th,
+  .mini-table td {
+    border: 1px solid var(--border);
+    padding: 5px 8px;
+    text-align: left;
+  }
+  .mini-table th {
+    background: var(--surface-strong);
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Step 1: 入力処理と実コード</h1>
+    <div class="header-meta">IMU センサー受信とコントローラー入力の読み取り</div>
+  </div>
+  <div class="header-actions">
+    <a class="btn" href="./step0_overview.html" style="text-decoration:none;">Step 0 へ戻る</a>
+    <button class="btn" id="toggle-left" type="button">左パネルを隠す</button>
+    <button class="btn" id="theme-toggle" type="button">テーマ切替</button>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="left-pane">
+    <p class="pane-note">読むファイルを切り替えると、右側に全行をブロック分けした実コードが表示されます。</p>
+
+    <div class="nav-tabs">
+      <button class="tab-btn active" data-file="imu" type="button">
+        1. IMU シリアル受信
+        <span class="tab-sub">imu_serial_node.py 全236行</span>
+      </button>
+      <button class="tab-btn" data-file="joy" type="button">
+        2. コントローラー入力
+        <span class="tab-sub">field_teleop_node.py L214-285</span>
+      </button>
+    </div>
+
+    <ul class="toc-list" id="toc-list"></ul>
+
+    <div class="sim-box" id="sim-imu">
+      <p class="sim-title">動作確認: parse_imu_csv_line を試す</p>
+      <div class="sim-row">
+        <button class="btn" type="button" data-sample="12345,45.2,45.2,0.5,-0.2,3">正常行</button>
+        <button class="btn" type="button" data-sample="# BNO055 ready">デバッグ行</button>
+        <button class="btn" type="button" data-sample="12345,45.2,45.2">途中切れ</button>
+        <button class="btn" type="button" data-sample="12345,nan,0.0,0.0,0.0,3">NaN混入</button>
+      </div>
+      <input class="sim-input" id="csv-input" type="text" value="12345,45.2,45.2,0.5,-0.2,3">
+      <div class="sim-out ok" id="csv-output"></div>
+    </div>
+
+    <div class="sim-box" id="sim-edge" style="display:none;">
+      <p class="sim-title">動作確認: 立ち上がりエッジ検出</p>
+      <p class="pane-note">毎秒20回届く /joy のうち、押した最初の1フレームだけ発火する仕組みを確認します。</p>
+      <div class="sim-row">
+        <button class="btn" type="button" id="edge-left">左を押す (+1)</button>
+        <button class="btn" type="button" id="edge-none">離す (0)</button>
+        <button class="btn" type="button" id="edge-right">右を押す (-1)</button>
+      </div>
+      <div class="sim-out" id="edge-output"></div>
+    </div>
+  </div>
+
+  <div class="right-pane" id="detail-pane"></div>
+</div>
+
+<script src="./guide.js"></script>
+<script>
+const FILES = {
+  imu: {
+    title: "IMU受信ノード: imu_serial_node.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/imu_serial_node.py / 全236行",
+    summary: "ESP32-S3 に接続された姿勢センサー BNO055 から USB シリアルで届く CSV 文字列を受け取り、不正な行を除外したうえで ROS 2 トピックへ流すノードです。",
+    blocks: [
+      {
+        id: "imu-b1",
+        title: "ブロック1: インポートと ImuSample 構造体の定義",
+        lines: "L1 - L24",
+        code: [
+          [1, '"""ESP32-S3 + BNO055 の CSV シリアル出力を受信し、ヨー角トピックを配信する ROS 2 ノード."""'],
+          [3, "from dataclasses import dataclass"],
+          [4, "import math"],
+          [5, "import threading"],
+          [6, "import time"],
+          [7, "from typing import Optional"],
+          [9, "import rclpy"],
+          [10, "from rclpy.node import Node"],
+          [11, "import serial"],
+          [12, "from std_msgs.msg import Empty, Float64, Int32, String"],
+          [15, "@dataclass(frozen=True)"],
+          [16, "class ImuSample:"],
+          [17, '    """ESP32-S3 から受信した 1 サンプルの IMU データ."""'],
+          [19, "    timestamp_ms: int"],
+          [20, "    yaw_deg: float"],
+          [21, "    yaw_unwrapped_deg: float"],
+          [22, "    pitch_deg: float"],
+          [23, "    roll_deg: float"],
+          [24, "    status: int"]
+        ],
+        explain: `
+          <h4>ImuSample は何ものか</h4>
+          <p>C / C++ の<strong>構造体 struct に相当するデータ専用の型</strong>を自分で定義しています。ESP32-S3 から 1 回に届く 6 個のセンサー値を、名前付きで 1 つの箱にまとめる設計図です。</p>
+
+          <div class="note-box">
+            <strong>Python 文法とライブラリの解説:</strong><br>
+            ・<code class="inline">@dataclass(frozen=True)</code>: 直後のクラスに追加機能を自動でくっつける記法を<strong>デコレーター</strong>と呼びます。<code class="inline">@dataclass</code> を付けると、本来は手書きが必要な初期化メソッド <code class="inline">__init__</code> を Python が自動生成してくれます。さらに <code class="inline">frozen=True</code> を付けると、作成後に中身を書き換えようとした時点でエラーを出して防いでくれます。<br>
+            ・<code class="inline">rclpy</code>: ROS 2 Client Library for Python の略。Python で ROS 2 ノードを作るための公式ライブラリ。<br>
+            ・<code class="inline">serial</code>: pyserial ライブラリ。USB シリアルポートを開いて送受信するために使う。<br>
+            ・<code class="inline">std_msgs.msg</code>: ROS 2 標準の基本メッセージ型。<code class="inline">Float64</code> は小数、<code class="inline">Int32</code> は整数、<code class="inline">String</code> は文字列、<code class="inline">Empty</code> は中身なし。
+          </div>
+
+          <div class="note-box tune">
+            <strong>設計の意図 — なぜ辞書 dict ではなくデータクラスにしたのか:</strong><br>
+            1. 辞書だと <code class="inline">sample['yaw_dge']</code> のようなスペルミスを実行するまで気づけないが、クラスなら VS Code の補完と警告が効く。<br>
+            2. 通常の辞書は後から値を上書きできてしまうが、<code class="inline">frozen=True</code> なら受信時の生データが不変であることを保証できる。<br>
+            3. 項目ごとの型 <code class="inline">int / float</code> を明記でき、「毎回必ずこの 6 項目が揃う固定フォーマットである」という設計意図が明確になる。
+          </div>
+        `
+      },
+      {
+        id: "imu-b2",
+        title: "ブロック2: CSV 1行のパースと異常値の除外",
+        lines: "L27 - L65",
+        code: [
+          [27, "def parse_imu_csv_line(line: str) -> Optional[ImuSample]:"],
+          [34, "    text = line.strip()"],
+          [35, "    if not text or text.startswith('#') or text.startswith('timestamp_ms'):"],
+          [36, "        return None"],
+          [38, "    parts = text.split(',')"],
+          [39, "    if len(parts) != 6:"],
+          [40, "        return None"],
+          [42, "    try:"],
+          [43, "        timestamp_ms = int(parts[0])"],
+          [44, "        yaw_deg = float(parts[1])"],
+          [45, "        yaw_unwrapped_deg = float(parts[2])"],
+          [46, "        pitch_deg = float(parts[3])"],
+          [47, "        roll_deg = float(parts[4])"],
+          [48, "        status = int(parts[5])"],
+          [49, "    except ValueError:"],
+          [50, "        return None"],
+          [52, "    if not all("],
+          [53, "        math.isfinite(v)"],
+          [54, "        for v in (yaw_deg, yaw_unwrapped_deg, pitch_deg, roll_deg)"],
+          [55, "    ):"],
+          [56, "        return None"],
+          [58, "    return ImuSample("],
+          [59, "        timestamp_ms=timestamp_ms,"],
+          [60, "        yaw_deg=yaw_deg,"],
+          [61, "        yaw_unwrapped_deg=yaw_unwrapped_deg,"],
+          [62, "        pitch_deg=pitch_deg,"],
+          [63, "        roll_deg=roll_deg,"],
+          [64, "        status=status,"],
+          [65, "    )"]
+        ],
+        explain: `
+          <h4>パースとは何か・どんなデータが来るか</h4>
+          <p><strong>パース</strong>とは、ただの文字の並びを解析してプログラムで計算できる数値やデータ構造へ変換することです。ESP32-S3 からは約 50Hz で次のようなカンマ区切り 6 項目の 1 行が届きます。</p>
+          <p><code class="inline">12345,45.2,45.2,0.5,-0.2,3</code>（左から経過ミリ秒、ヨー角、連続ヨー角、ピッチ、ロール、キャリブ状態 0〜3）</p>
+          <p>この関数は <strong>1 行受け取るたびに毎回呼ばれ</strong>、以下の 4 段階でふるいにかけます。</p>
+          <ol>
+            <li><strong>L34〜L36:</strong> <code class="inline">strip()</code> で末尾の改行を消し、空行・<code class="inline">#</code> で始まるデバッグ行・見出し行なら <code class="inline">None</code> を返して捨てる。</li>
+            <li><strong>L38〜L40:</strong> <code class="inline">split(',')</code> で分割し、ちょうど 6 個でなければ通信途中で切れた行なので捨てる。</li>
+            <li><strong>L42〜L50:</strong> <code class="inline">int() / float()</code> で数値へ変換。文字化け等で失敗して <code class="inline">ValueError</code> が起きたら捨てる。</li>
+            <li><strong>L52〜L65:</strong> 4 つの角度に異常値がなければ <code class="inline">ImuSample</code> の実体を作って返す。</li>
+          </ol>
+
+          <div class="note-box">
+            <strong>Python 文法の解説:</strong><br>
+            ・<code class="inline">def parse_imu_csv_line(line: str) -&gt; Optional[ImuSample]:</code> は<strong>型ヒント</strong>です。<code class="inline">line: str</code> は引数が文字列、<code class="inline">-&gt; Optional[ImuSample]</code> は戻り値が「<code class="inline">ImuSample</code> または <code class="inline">None</code>」であることを示します。実行時の挙動には影響せず、読む人間や VS Code に「<code class="inline">None</code> が返る可能性があるので呼び出し側でチェックしてね」と伝える目印です。<br>
+            ・<code class="inline">if not all(math.isfinite(v) for v in (...)):</code> の <code class="inline">all()</code> は「中身がすべて <code class="inline">True</code> のときだけ <code class="inline">True</code>」を返す関数です。そこに <code class="inline">not</code> が付くので、<strong>4 つのうち 1 つでも <code class="inline">NaN</code> や無限大があれば <code class="inline">True</code> になり <code class="inline">return None</code> で弾きます</strong>。<br>
+            ・<code class="inline">timestamp_ms=timestamp_ms</code> は<strong>キーワード引数</strong>です。左が <code class="inline">ImuSample</code> の項目名、右が変換した変数で、渡す順番のミスを防ぎます。
+          </div>
+
+          <div class="note-box tune">
+            <strong>設計の意図:</strong><br>
+            USB シリアルは接続直後やノイズで途中切れの行が普通に届きます。また <code class="inline">NaN</code> が 1 回でも後ろのノードへ流れると、座標回転や角度制御の計算結果がすべて <code class="inline">NaN</code> になり制御が壊れます。入口で厳しく弾くことで後ろの処理を単純かつ安全に保っています。
+          </div>
+        `
+      },
+      {
+        id: "imu-b3",
+        title: "ブロック3: ノード初期化・パラメータ・トピック配線・裏スレッド起動",
+        lines: "L68 - L124",
+        code: [
+          [68, "class ImuSerialNode(Node):"],
+          [71, "    def __init__(self, start_serial_thread: bool = True) -> None:"],
+          [72, "        super().__init__('imu_serial_node')"],
+          [74, "        self.declare_parameter('serial_port', '/dev/ttyACM0')"],
+          [75, "        self.declare_parameter('baudrate', 115200)"],
+          [76, "        self.declare_parameter('yaw_sign', 1.0)"],
+          [77, "        self.declare_parameter('yaw_deg_topic', '/imu/yaw_deg')"],
+          [78, "        self.declare_parameter('yaw_rad_topic', '/imu/yaw_rad')"],
+          [79, "        self.declare_parameter('status_topic', '/imu/status')"],
+          [80, "        self.declare_parameter('raw_line_topic', '/imu/raw_line')"],
+          [81, "        self.declare_parameter('reset_yaw_topic', '/imu/reset_yaw')"],
+          [82, "        self.declare_parameter('set_yaw_sign_topic', '/imu/set_yaw_sign')"],
+          [84, "        self.serial_port = str(self.get_parameter('serial_port').value)"],
+          [85, "        self.baudrate = int(self.get_parameter('baudrate').value)"],
+          [86, "        self.yaw_sign = float(self.get_parameter('yaw_sign').value)"],
+          [87, "        yaw_deg_topic = str(self.get_parameter('yaw_deg_topic').value)"],
+          [88, "        yaw_rad_topic = str(self.get_parameter('yaw_rad_topic').value)"],
+          [89, "        status_topic = str(self.get_parameter('status_topic').value)"],
+          [90, "        raw_line_topic = str(self.get_parameter('raw_line_topic').value)"],
+          [91, "        reset_yaw_topic = str(self.get_parameter('reset_yaw_topic').value)"],
+          [92, "        set_yaw_sign_topic = str(self.get_parameter('set_yaw_sign_topic').value)"],
+          [94, "        self.yaw_deg_pub = self.create_publisher(Float64, yaw_deg_topic, 10)"],
+          [95, "        self.yaw_rad_pub = self.create_publisher(Float64, yaw_rad_topic, 10)"],
+          [96, "        self.status_pub = self.create_publisher(Int32, status_topic, 10)"],
+          [97, "        self.raw_line_pub = self.create_publisher(String, raw_line_topic, 10)"],
+          [98, "        self.reset_sub = self.create_subscription("],
+          [99, "            Empty, reset_yaw_topic, self.reset_yaw_callback, 10"],
+          [103, "        )"],
+          [104, "        self.yaw_sign_sub = self.create_subscription("],
+          [105, "            Float64, set_yaw_sign_topic, self.set_yaw_sign_callback, 10"],
+          [109, "        )"],
+          [111, "        self._serial_lock = threading.Lock()"],
+          [112, "        self._ser: Optional[serial.Serial] = None"],
+          [113, "        self._running = False"],
+          [114, "        self._thread: Optional[threading.Thread] = None"],
+          [116, "        if start_serial_thread:"],
+          [117, "            self._running = True"],
+          [118, "            self._thread = threading.Thread(target=self._read_loop, daemon=True)"],
+          [119, "            self._thread.start()"],
+          [121, "        self.get_logger().info("],
+          [122, "            f'ImuSerialNode started (port={self.serial_port}, '"],
+          [123, "            f'baudrate={self.baudrate}, yaw_sign={self.yaw_sign})'"],
+          [124, "        )"]
+        ],
+        explain: `
+          <h4>1. クラスの継承と初期化 L68〜L72</h4>
+          <ul>
+            <li><code class="inline">class ImuSerialNode(Node):</code> — ROS 2 の Python では <strong>1 ノード ＝ 1 クラス</strong>で作ります。<code class="inline">(Node)</code> は<strong>継承</strong>で、ROS 2 公式の親クラス <code class="inline">Node</code> の通信・パラメータ・ログ機能をそのまま引き継ぎます。</li>
+            <li><code class="inline">start_serial_thread: bool = True</code> — <code class="inline">= True</code> は<strong>デフォルト引数</strong>。呼び出し時に省略すれば自動で <code class="inline">True</code> になります。実機なしテスト時だけ <code class="inline">False</code> を渡してシリアル受信を止められます。</li>
+            <li><code class="inline">super().__init__('imu_serial_node')</code> — <code class="inline">super()</code> は親クラス <code class="inline">Node</code> を指します。子クラスで <code class="inline">__init__</code> を定義すると親の初期化が自動で呼ばれなくなるため、最初に親の初期化を呼んでノード名を登録しています。</li>
+          </ul>
+
+          <h4>2. パラメータ宣言と取得 L74〜L92</h4>
+          <p><code class="inline">declare_parameter</code> と <code class="inline">get_parameter</code> は親クラス <code class="inline">Node</code> が最初から持っているメソッドです。ROS 2 ではまず <code class="inline">declare_parameter('名前', 初期値)</code> で使う設定項目を登録し、YAML や起動引数で上書きされた最終値を <code class="inline">get_parameter('名前').value</code> で取り出します。</p>
+
+          <h4>3. 4つの配信口と 2つの受信口の役割 L94〜L109</h4>
+          <table class="mini-table">
+            <thead><tr><th>区分</th><th>トピック名</th><th>用途</th></tr></thead>
+            <tbody>
+              <tr><td>配信</td><td><code class="inline">/imu/yaw_deg</code></td><td>ヨー角［度］。ターミナル確認用</td></tr>
+              <tr><td>配信</td><td><code class="inline">/imu/yaw_rad</code></td><td>ヨー角［ラジアン］。<code class="inline">field_teleop_node</code> の計算本体</td></tr>
+              <tr><td>配信</td><td><code class="inline">/imu/status</code></td><td>キャリブレーション状態 0〜3。Web 画面表示用</td></tr>
+              <tr><td>配信</td><td><code class="inline">/imu/raw_line</code></td><td>ESP32-S3 からの生文字列。Web デバッグ表示用</td></tr>
+              <tr><td>受信</td><td><code class="inline">/imu/reset_yaw</code></td><td>現在の向きを 0 度へ戻すリセット合図を受け取る</td></tr>
+              <tr><td>受信</td><td><code class="inline">/imu/set_yaw_sign</code></td><td>Web 画面から角度の符号反転指令を受け取る</td></tr>
+            </tbody>
+          </table>
+
+          <h4>4. 先頭アンダースコアとマルチスレッド L111〜L119</h4>
+          <p>変数名の先頭にある <code class="inline">_</code> は「このクラスの中だけで使う内部用」という Python の慣習です。このノードでは 2 人の作業員が同時並行で動きます。</p>
+          <ul>
+            <li><strong>メインスレッド:</strong> ROS 2 のトピック受信を待ち、リセット合図が来たら <code class="inline">'z'</code> を送る。</li>
+            <li><strong>裏スレッド <code class="inline">_thread</code>:</strong> <code class="inline">_read_loop</code> で USB シリアルを読み続ける。</li>
+          </ul>
+          <p><code class="inline">_serial_lock = threading.Lock()</code> は、2 人が同時にシリアルポートを触って壊すのを防ぐ<strong>鍵</strong>です。<code class="inline">_ser</code> にポート本体、<code class="inline">_running</code> にループ継続スイッチを入れ、<code class="inline">start()</code> で裏スレッドを開始します。<code class="inline">daemon=True</code> によりメイン終了時に裏スレッドが残って固まるのを防ぎます。</p>
+        `
+      },
+      {
+        id: "imu-b4",
+        title: "ブロック4: トピック配信・符号反転・0度リセット送信",
+        lines: "L126 - L167",
+        code: [
+          [126, "    def publish_sample(self, sample: ImuSample) -> None:"],
+          [128, "        yaw_deg = sample.yaw_deg * self.yaw_sign"],
+          [129, "        yaw_rad = math.radians(yaw_deg)"],
+          [131, "        msg_deg = Float64()"],
+          [132, "        msg_deg.data = yaw_deg"],
+          [133, "        self.yaw_deg_pub.publish(msg_deg)"],
+          [135, "        msg_rad = Float64()"],
+          [136, "        msg_rad.data = yaw_rad"],
+          [137, "        self.yaw_rad_pub.publish(msg_rad)"],
+          [139, "        msg_status = Int32()"],
+          [140, "        msg_status.data = sample.status"],
+          [141, "        self.status_pub.publish(msg_status)"],
+          [143, "    def set_yaw_sign_callback(self, msg: Float64) -> None:"],
+          [144, "        self.yaw_sign = -1.0 if msg.data < 0.0 else 1.0"],
+          [145, "        self.get_logger().info(f'Updated IMU yaw_sign to {self.yaw_sign:+.1f}')"],
+          [147, "    def reset_yaw_callback(self, _msg: Empty) -> None:"],
+          [149, "        with self._serial_lock:"],
+          [150, "            if self._ser is None or not self._ser.is_open:"],
+          [151, "                self.get_logger().warn('Cannot reset yaw: serial port is not open.')"],
+          [152, "                return"],
+          [153, "            try:"],
+          [154, "                self._ser.write(b'z')"],
+          [155, "                self._ser.flush()"],
+          [156, "                self.get_logger().info(\"Sent 'z' to IMU board to reset yaw zero.\")"],
+          [157, "            except serial.SerialException as exc:"],
+          [158, "                self.get_logger().warn(f'Failed to send yaw reset command: {exc}')"],
+          [160, "    def _close_serial(self) -> None:"],
+          [161, "        with self._serial_lock:"],
+          [162, "            if self._ser is not None:"],
+          [163, "                try:"],
+          [164, "                    self._ser.close()"],
+          [165, "                except serial.SerialException:"],
+          [166, "                    pass"],
+          [167, "                self._ser = None"]
+        ],
+        explain: `
+          <h4>各メソッドの動き</h4>
+          <ul>
+            <li><strong><code class="inline">publish_sample</code> L126〜L141:</strong> パース済みの <code class="inline">sample</code> に符号 <code class="inline">yaw_sign</code> を掛け、<code class="inline">math.radians()</code> で度からラジアンへ変換し、ROS 2 のメッセージ箱 <code class="inline">Float64()</code> や <code class="inline">Int32()</code> の <code class="inline">.data</code> に入れて <code class="inline">.publish()</code> で配信します。</li>
+            <li><strong><code class="inline">set_yaw_sign_callback</code> L143〜L145:</strong> Web 画面から符号変更が届いたときに呼ばれます。</li>
+            <li><strong><code class="inline">reset_yaw_callback</code> L147〜L158:</strong> リセット指令が届いたらシリアルへ <code class="inline">b'z'</code> を送信します。</li>
+            <li><strong><code class="inline">_close_serial</code> L160〜L167:</strong> エラー時や終了時にシリアルポートを安全に閉じて <code class="inline">None</code> に戻します。</li>
+          </ul>
+
+          <div class="note-box">
+            <strong>Python 文法の解説:</strong><br>
+            ・<code class="inline">-1.0 if msg.data &lt; 0.0 else 1.0</code>: 1 行で書く条件分岐である<strong>三項演算子</strong>。「<code class="inline">msg.data &lt; 0.0</code> なら <code class="inline">-1.0</code>、そうでなければ <code class="inline">1.0</code>」を代入します。<br>
+            ・<code class="inline">_msg: Empty</code>: 引数名の先頭に <code class="inline">_</code> を付けるのは「ROS 2 の決まりで受け取るが、関数の中では中身を使わない引数」という目印です。<br>
+            ・<code class="inline">with self._serial_lock:</code>: 鍵を掛けてブロック内を実行し、抜けるときに自動で鍵を外します。途中で <code class="inline">return</code> や例外が起きても必ず鍵が外れるため安全です。<br>
+            ・<code class="inline">b'z'</code>: 先頭の <code class="inline">b</code> は文字列ではなく<strong>バイト列 bytes</strong> を表します。シリアル通信は生のバイト列を送るため必須です。<br>
+            ・<code class="inline">self._ser.flush()</code>: OS の送信待ちバッファに溜めず、今すぐ USB ケーブルへ送り切る命令です。
+          </div>
+
+          <div class="note-box tune">
+            <strong>設計の意図:</strong><br>
+            ROS 2 標準では反時計回り、つまり左旋回がプラスと決まっています。IMU 基板を裏向きに載せ替えて回転方向が逆になっても、<code class="inline">yaw_sign</code> を <code class="inline">-1.0</code> に切り替えるだけでソフトウェア側で吸収できます。
+          </div>
+        `
+      },
+      {
+        id: "imu-b5",
+        title: "ブロック5: シリアル受信ループと自動再接続",
+        lines: "L169 - L218",
+        code: [
+          [169, "    def _read_loop(self) -> None:"],
+          [170, "        warned_disconnect = False"],
+          [171, "        while self._running:"],
+          [172, "            if self._ser is None or not self._ser.is_open:"],
+          [173, "                try:"],
+          [174, "                    ser = serial.Serial(self.serial_port, self.baudrate, timeout=0.1)"],
+          [175, "                    with self._serial_lock:"],
+          [176, "                        self._ser = ser"],
+          [177, "                    self.get_logger().info(f'Connected to IMU serial port: {self.serial_port}')"],
+          [178, "                    warned_disconnect = False"],
+          [179, "                except serial.SerialException as exc:"],
+          [180, "                    if not warned_disconnect:"],
+          [181, "                        self.get_logger().warn("],
+          [182, "                            f'Waiting for IMU serial port {self.serial_port}: {exc}'"],
+          [183, "                        )"],
+          [184, "                        warned_disconnect = True"],
+          [185, "                    time.sleep(1.0)"],
+          [186, "                    continue"],
+          [188, "            try:"],
+          [189, "                raw = self._ser.readline()"],
+          [190, "            except serial.SerialException as exc:"],
+          [191, "                self.get_logger().warn(f'IMU serial read error: {exc}')"],
+          [192, "                self._close_serial()"],
+          [193, "                time.sleep(0.5)"],
+          [194, "                continue"],
+          [196, "            if not raw:"],
+          [197, "                continue"],
+          [199, "            line = raw.decode('utf-8', errors='ignore').strip()"],
+          [200, "            if not line:"],
+          [201, "                continue"],
+          [202, "            raw_msg = String()"],
+          [203, "            raw_msg.data = line"],
+          [204, "            self.raw_line_pub.publish(raw_msg)"],
+          [205, "            if line.startswith('#'):"],
+          [206, "                self.get_logger().debug(f'IMU: {line}')"],
+          [207, "                continue"],
+          [209, "            sample = parse_imu_csv_line(line)"],
+          [210, "            if sample is not None:"],
+          [211, "                self.publish_sample(sample)"],
+          [213, "    def shutdown_serial(self) -> None:"],
+          [214, "        self._running = False"],
+          [215, "        if self._thread is not None:"],
+          [216, "            self._thread.join(timeout=1.0)"],
+          [217, "            self._thread = None"],
+          [218, "        self._close_serial()"]
+        ],
+        explain: `
+          <h4>裏スレッドでずっと回り続ける処理</h4>
+          <p>ポートが未接続なら L172〜L186 で 1 秒おきに再接続を試し、つながっていれば L189 の <code class="inline">readline()</code> で 1 行受け取ってパース・配信を繰り返します。<code class="inline">continue</code> は「今回のループの残りを飛ばして <code class="inline">while</code> の先頭へ戻る」命令です。</p>
+
+          <div class="note-box">
+            <strong>初出のメソッド:</strong><br>
+            ・<code class="inline">raw.decode('utf-8', errors='ignore')</code>: 受信したバイト列を UTF-8 の文字列へ変換する。<code class="inline">errors='ignore'</code> を付けることで、通信ノイズで壊れたバイト列が来ても例外で落ちずに無視する。<br>
+            ・<code class="inline">self._thread.join(timeout=1.0)</code>: 裏スレッドの仕事が終わるのを最大 1 秒間待つ。
+          </div>
+
+          <div class="note-box tune">
+            <strong>設計の意図:</strong><br>
+            ・<strong>なぜ <code class="inline">timeout=0.1</code> か:</strong> タイムアウトなしだと <code class="inline">readline()</code> が永遠に待ち続け、Ctrl+C で <code class="inline">self._running = False</code> にしてもループを抜けられません。0.1 秒ごとに抜けることで確実に終了できます。<br>
+            ・<strong>なぜ <code class="inline">warned_disconnect</code> フラグがあるか:</strong> USB が抜けたとき 1 秒ごとに毎回警告を出すとターミナルが埋まるため、最初の 1 回だけ警告を出して静かに再接続を待つ工夫です。
+          </div>
+        `
+      },
+      {
+        id: "imu-b6",
+        title: "ブロック6: ノード起動と終了時の後始末",
+        lines: "L221 - L236",
+        code: [
+          [221, "def main(args=None) -> None:"],
+          [222, "    rclpy.init(args=args)"],
+          [223, "    node = ImuSerialNode()"],
+          [224, "    try:"],
+          [225, "        rclpy.spin(node)"],
+          [226, "    except KeyboardInterrupt:"],
+          [227, "        pass"],
+          [228, "    finally:"],
+          [229, "        node.shutdown_serial()"],
+          [230, "        node.destroy_node()"],
+          [231, "        if rclpy.ok():"],
+          [232, "            rclpy.shutdown()"],
+          [235, "if __name__ == '__main__':"],
+          [236, "    main()"]
+        ],
+        explain: `
+          <h4>ROS 2 Python ノード共通の起動テンプレート</h4>
+          <ul>
+            <li><code class="inline">rclpy.init(args=args)</code>: ROS 2 の通信システムを初期化する。</li>
+            <li><code class="inline">rclpy.spin(node)</code>: Ctrl+C が押されるまで待機し、届いたトピックのコールバックを実行し続ける。</li>
+            <li><code class="inline">except KeyboardInterrupt: pass</code>: Ctrl+C で発生する割り込みを正常終了として受け止める。</li>
+            <li><code class="inline">finally:</code>: 正常終了でもエラー終了でも<strong>必ず実行される後始末ブロック</strong>。裏スレッドとシリアルポートを閉じてからノードを破棄する。</li>
+            <li><code class="inline">if __name__ == '__main__':</code>: このファイルが直接実行されたときだけ <code class="inline">main()</code> を動かす Python の定番記法。別のファイルから <code class="inline">parse_imu_csv_line</code> をテスト用に <code class="inline">import</code> しただけではノードが勝手に起動しないようにする役割がある。</li>
+          </ul>
+        `
+      }
+    ]
+  },
+
+  joy: {
+    title: "コントローラーとIMUの入力処理: field_teleop_node.py",
+    path: "ros2_ws/src/harurobo_asimawari/harurobo_asimawari/field_teleop_node.py / L214 - L285",
+    summary: "/imu/yaw_rad と /joy を受け取り、安全な配列チェック・デッドゾーン適用・ボタンの立ち上がりエッジ検出・低速倍率の適用を行って目標入力値を更新する部分です。",
+    blocks: [
+      {
+        id: "joy-b1",
+        title: "ブロック1: IMU ヨー角の受信コールバック",
+        lines: "L214 - L219",
+        code: [
+          [214, "    def yaw_callback(self, msg: Float64) -> None:"],
+          [215, "        first = self.current_yaw_rad is None"],
+          [216, "        self.current_yaw_rad = float(msg.data)"],
+          [217, "        if first:"],
+          [218, "            self.heading_ctrl.target_yaw_rad = self.current_yaw_rad"],
+          [219, "            self.get_logger().info('IMU yaw received; field-centric & heading hold active.')"]
+        ],
+        explain: `
+          <h4>動き</h4>
+          <p><code class="inline">/imu/yaw_rad</code> が届くたびに呼ばれ、最新の角度を <code class="inline">self.current_yaw_rad</code> に保存します。起動直後は <code class="inline">self.current_yaw_rad</code> が <code class="inline">None</code> なので、最初の 1 回目だけ <code class="inline">first</code> が <code class="inline">True</code> になります。</p>
+          <div class="note-box tune">
+            <strong>設計の意図:</strong><br>
+            最初の 1 回目だけ角度制御の目標角 <code class="inline">target_yaw_rad</code> にも現在角度を入れています。もし目標角が 0 度のままだと、ロボットを斜めに置いた状態で電源を入れた瞬間に 0 度へ向かって勝手に旋回してしまうためです。
+          </div>
+        `
+      },
+      {
+        id: "joy-b2",
+        title: "ブロック2: 軸・十字キー・ボタンの安全な読み取り関数",
+        lines: "L221 - L242",
+        code: [
+          [221, "    def _get_axis(self, msg: Joy, index: int, invert: bool) -> float:"],
+          [222, "        if index < 0 or index >= len(msg.axes):"],
+          [223, "            return 0.0"],
+          [224, "        val = apply_deadzone(msg.axes[index], self.deadzone)"],
+          [225, "        return -val if invert else val"],
+          [227, "    def _get_dpad_dir(self, msg: Joy) -> int:"],
+          [228, "        if self.dpad_turn_axis < 0 or self.dpad_turn_axis >= len(msg.axes):"],
+          [229, "            return 0"],
+          [230, "        raw = float(msg.axes[self.dpad_turn_axis])"],
+          [231, "        if self.invert_dpad_turn:"],
+          [232, "            raw = -raw"],
+          [233, "        if raw > 0.5:"],
+          [234, "            return 1"],
+          [235, "        if raw < -0.5:"],
+          [236, "            return -1"],
+          [237, "        return 0"],
+          [239, "    def _is_button_pressed(self, msg: Joy, index: int) -> bool:"],
+          [240, "        if index < 0 or index >= len(msg.buttons):"],
+          [241, "            return False"],
+          [242, "        return msg.buttons[index] != 0"]
+        ],
+        explain: `
+          <h4>sensor_msgs/Joy の中身</h4>
+          <p><code class="inline">joy_node</code> から届く <code class="inline">msg</code> には 2 つの配列が入っています。</p>
+          <ul>
+            <li><code class="inline">msg.axes</code>: スティックや十字キーの値が入る小数配列。範囲は -1.0 〜 +1.0。</li>
+            <li><code class="inline">msg.buttons</code>: 各ボタンの押下状態が入る整数配列。押されていれば 1、離していれば 0。</li>
+          </ul>
+          <p><code class="inline">_get_axis</code> は指定番号の軸に <code class="inline">apply_deadzone</code> で微小ブレ除去を掛け、<code class="inline">invert</code> が <code class="inline">True</code> なら符号を反転して返します。</p>
+          <div class="note-box tune">
+            <strong>設計の意図:</strong><br>
+            ・<strong>配列の範囲チェック <code class="inline">index &lt; 0 or index &gt;= len(...)</code>:</strong> YAML で <code class="inline">reset_yaw_button: -1</code> のように機能無効を指定したり、軸数の違うコントローラーを繋いだりしても <code class="inline">IndexError</code> で落ちないための防御です。<br>
+            ・<strong>十字キーを <code class="inline">raw &gt; 0.5</code> で判定する理由:</strong> 十字キーは <code class="inline">joy_node</code> では小数 <code class="inline">+1.0 / 0.0 / -1.0</code> で届きます。<code class="inline">== 1.0</code> だと小数の誤差で外れる恐れがあるため 0.5 をしきい値にしています。
+          </div>
+        `
+      },
+      {
+        id: "joy-b3",
+        title: "ブロック3: /joy 受信コールバック本体",
+        lines: "L244 - L284",
+        code: [
+          [244, "    def joy_callback(self, msg: Joy) -> None:"],
+          [245, "        self._has_joy = True"],
+          [247, "        reset_pressed = self._is_button_pressed(msg, self.reset_yaw_button)"],
+          [248, "        if reset_pressed and not self._prev_reset_pressed:"],
+          [249, "            self.reset_yaw_pub.publish(Empty())"],
+          [250, "            self.get_logger().info('Requested IMU yaw zero reset.')"],
+          [251, "        self._prev_reset_pressed = reset_pressed"],
+          [254, "        dpad_dir = self._get_dpad_dir(msg)"],
+          [255, "        if dpad_dir != 0 and self._prev_dpad_dir == 0:"],
+          [256, "            if self.heading_ctrl.command_turn_90(dpad_dir, self.current_yaw_rad):"],
+          [257, "                target_deg = math.degrees(self.heading_ctrl.target_yaw_rad)"],
+          [258, "                label = 'CCW +90°' if dpad_dir > 0 else 'CW -90°'"],
+          [259, "                self.get_logger().info(f'Started {label} turn -> target {target_deg:.1f} deg')"],
+          [260, "            else:"],
+          [261, "                self.get_logger().warn('90-deg turn ignored: IMU yaw not received yet.')"],
+          [262, "        self._prev_dpad_dir = dpad_dir"],
+          [265, "        self.slow_mode_active = self._is_button_pressed(msg, self.slow_button)"],
+          [266, "        scale = self.slow_scale if self.slow_mode_active else 1.0"],
+          [268, "        raw_x = self._get_axis(msg, self.axis_x, self.invert_x)"],
+          [269, "        raw_y = self._get_axis(msg, self.axis_y, self.invert_y)"],
+          [270, "        if self.cardinal_only:"],
+          [271, "            if abs(raw_x) >= abs(raw_y):"],
+          [272, "                raw_y = 0.0"],
+          [273, "            else:"],
+          [274, "                raw_x = 0.0"],
+          [276, "        self._vx_input = raw_x * self.max_linear_vel_mps * scale"],
+          [277, "        self._vy_input = raw_y * self.max_linear_vel_mps * scale"],
+          [278, "        self._omega_manual = ("],
+          [279, "            self._get_axis(msg, self.axis_omega, self.invert_omega)"],
+          [280, "            * self.max_angular_vel_radps"],
+          [281, "            * scale"],
+          [282, "        )"],
+          [284, "        self.control_step()"]
+        ],
+        explain: `
+          <h4>上から順の処理内容</h4>
+          <ol>
+            <li><strong>L247〜L251:</strong> リセットボタンが「離れていた状態から押された瞬間」だけ <code class="inline">/imu/reset_yaw</code> を 1 回配信。</li>
+            <li><strong>L254〜L262:</strong> 十字キー左右が「押された瞬間」だけ <code class="inline">command_turn_90</code> で ±90 度旋回を予約。IMU 未受信なら警告を出して無視。</li>
+            <li><strong>L265〜L266:</strong> R1 ボタンが押されている間だけ倍率 <code class="inline">scale</code> を <code class="inline">0.3</code> に下げる。</li>
+            <li><strong>L268〜L282:</strong> スティックの -1.0〜+1.0 の値に最大速度と <code class="inline">scale</code> を掛けて、目標入力速度 <code class="inline">_vx_input, _vy_input, _omega_manual</code> を更新。<code class="inline">cardinal_only</code> が <code class="inline">True</code> なら前後か左右の大きい方 1 軸だけに絞る。</li>
+            <li><strong>L284:</strong> すぐに <code class="inline">self.control_step()</code> を呼んで <code class="inline">/cmd_vel</code> を計算・配信。</li>
+          </ol>
+
+          <div class="note-box tune">
+            <strong>設計の意図:</strong><br>
+            ・<strong>立ち上がりエッジ検出 L248 と L255:</strong> <code class="inline">joy_node</code> はボタンを押し続けている間も毎秒 20 回メッセージを送り続けます。前回の状態を <code class="inline">_prev_dpad_dir</code> に覚えておき「前回 0 で今回 0 以外」の 1 回だけ反応させることで、1 回押したつもりが何回転もしてしまう事故を防ぎます。<br>
+            ・<strong>L284 で <code class="inline">control_step()</code> を直接呼ぶ理由:</strong> 50Hz タイマーの次の周期を待たず、スティック入力が届いた瞬間に最小遅延で反映するためです。
+          </div>
+        `
+      }
+    ]
+  }
+};
+
+const detailPane = document.getElementById("detail-pane");
+const tocList = document.getElementById("toc-list");
+const simImu = document.getElementById("sim-imu");
+const simEdge = document.getElementById("sim-edge");
+
+function renderFile(key) {
+  const file = FILES[key];
+  if (!file) return;
+
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.file === key);
+  });
+
+  simImu.style.display = key === "imu" ? "block" : "none";
+  simEdge.style.display = key === "joy" ? "block" : "none";
+
+  tocList.innerHTML = file.blocks.map(b => `
+    <li>
+      <a class="toc-link" href="#${b.id}">
+        <span>${CodeGuide.escapeHtml(b.title)}</span>
+        <span class="toc-ln">${CodeGuide.escapeHtml(b.lines)}</span>
+      </a>
+    </li>
+  `).join("");
+
+  const blocksHtml = file.blocks.map(b => {
+    const codeHtml = CodeGuide.renderCodeHtml(b.code, "python");
+    return `
+      <div class="block-card" id="${b.id}">
+        <div class="block-head">
+          <span class="block-title">${CodeGuide.escapeHtml(b.title)}</span>
+          <span class="block-lines">${CodeGuide.escapeHtml(b.lines)}</span>
+        </div>
+        <div class="code-col"><pre>${codeHtml}</pre></div>
+        <div class="explain-col">${b.explain}</div>
+      </div>
+    `;
+  }).join("");
+
+  detailPane.innerHTML = `
+    <div class="detail-header">
+      <h2>${CodeGuide.escapeHtml(file.title)}</h2>
+      <div class="filepath">${CodeGuide.escapeHtml(file.path)}</div>
+      <p class="summary-text">${CodeGuide.escapeHtml(file.summary)}</p>
+    </div>
+    <div class="ident-bar" id="ident-bar"></div>
+    ${blocksHtml}
+  `;
+
+  CodeGuide.applyIdentHighlight(detailPane, null, false);
+  detailPane.scrollTop = 0;
+}
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => renderFile(btn.dataset.file));
+});
+
+const csvInput = document.getElementById("csv-input");
+const csvOutput = document.getElementById("csv-output");
+
+function runCsvSim() {
+  const text = csvInput.value.trim();
+  if (!text || text.startsWith("#") || text.startsWith("timestamp_ms")) {
+    csvOutput.className = "sim-out ng";
+    csvOutput.textContent = "戻り値: None\n判定箇所: L35 / 空行・コメント行・見出し行として無視";
+    return;
+  }
+  const parts = text.split(",");
+  if (parts.length !== 6) {
+    csvOutput.className = "sim-out ng";
+    csvOutput.textContent = `戻り値: None\n判定箇所: L39 / 要素数が ${parts.length} 個。6個ではないため破棄`;
+    return;
+  }
+  const ts = Number(parts[0]);
+  const yaw = Number(parts[1]);
+  const yawUnw = Number(parts[2]);
+  const pitch = Number(parts[3]);
+  const roll = Number(parts[4]);
+  const status = Number(parts[5]);
+  if (!Number.isInteger(ts) || !Number.isInteger(status) || parts.some(p => p.trim() === "")) {
+    csvOutput.className = "sim-out ng";
+    csvOutput.textContent = "戻り値: None\n判定箇所: L49 / 整数変換 ValueError のため破棄";
+    return;
+  }
+  if (![yaw, yawUnw, pitch, roll].every(v => Number.isFinite(v))) {
+    csvOutput.className = "sim-out ng";
+    csvOutput.textContent = "戻り値: None\n判定箇所: L52 / math.isfinite が False。NaN や inf を破棄";
+    return;
+  }
+  const rad = (yaw * Math.PI / 180).toFixed(4);
+  csvOutput.className = "sim-out ok";
+  csvOutput.textContent =
+    `戻り値: ImuSample 受理\n` +
+    `yaw_deg = ${yaw} -> yaw_rad = ${rad} rad\n` +
+    `status = ${status} / 3 でキャリブ完了`;
+}
+
+document.querySelectorAll("[data-sample]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    csvInput.value = btn.dataset.sample;
+    runCsvSim();
+  });
+});
+csvInput.addEventListener("input", runCsvSim);
+runCsvSim();
+
+let prevDir = 0;
+let frameCount = 0;
+let turnCount = 0;
+const edgeOut = document.getElementById("edge-output");
+
+function stepEdge(dir) {
+  frameCount++;
+  const fired = dir !== 0 && prevDir === 0;
+  if (fired) turnCount++;
+  edgeOut.className = fired ? "sim-out ok" : "sim-out";
+  edgeOut.textContent =
+    `フレーム #${frameCount}\n` +
+    `今回 dpad_dir = ${dir} / 前回 _prev_dpad_dir = ${prevDir}\n` +
+    `条件 dir != 0 and prev == 0: ${fired ? "True -> 90度旋回を1回発火" : "False -> 何もしない"}\n` +
+    `累計発火回数: ${turnCount} 回`;
+  prevDir = dir;
+}
+
+document.getElementById("edge-left").addEventListener("click", () => stepEdge(1));
+document.getElementById("edge-none").addEventListener("click", () => stepEdge(0));
+document.getElementById("edge-right").addEventListener("click", () => stepEdge(-1));
+edgeOut.textContent = "同じボタンを2回連続で押すと、1回目だけ発火し2回目は無視されることを確認できます。";
+
+CodeGuide.setupHeaderControls();
+CodeGuide.setupIdentClick(detailPane);
+renderFile("imu");
+</script>
+</body>
+</html>
