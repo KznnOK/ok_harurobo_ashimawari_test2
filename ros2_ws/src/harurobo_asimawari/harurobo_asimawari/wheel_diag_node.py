@@ -1,20 +1,19 @@
-"""4輪同時に PWM / 速度制御を送り、4輪のエンコーダー速度・位置を同時比較する Web 診断ノード."""
+"""4輪同時に PWM / 速度制御を送り、4輪のエンコーダー速度・位置を同時比較する診断ワーカー."""
 
 import collections
-import http.server
-import json
-import os
 import queue
-import socketserver
 import threading
 import time
 from typing import Dict, List, Optional
 
 from ah_python_lib import ah_python_can as ahcan
-from ament_index_python.packages import get_package_share_directory
 import can
-import rclpy
-from rclpy.node import Node
+from harurobo_asimawari.can_helpers import configure_motor_vel_params, send_stop_all
+from harurobo_asimawari.defaults import (
+    DEFAULT_VEL_PID_D_SCALAR,
+    DEFAULT_VEL_PID_I_SCALAR,
+    DEFAULT_VEL_PID_P_SCALAR,
+)
 
 CURRENT_POS_ADDR = 4
 CURRENT_VEL_ADDR = 5
@@ -186,11 +185,22 @@ class CanDiagWorker:
         while self.bus.recv(timeout=0.0) is not None:
             pass
 
-    def _safe_call(self, func, *args) -> None:
+    def _safe_call(self, func, *args) -> bool:
         try:
             func(*args, self.bus)
+            return True
         except can.CanError as exc:
             self.state.set_status(f'CAN送信エラー: {exc}')
+            return False
+
+    def _safe_call_with_bus(self, func, *args) -> bool:
+        """can_helpers のコールバック契約 (func(*args)) に合わせたラッパー."""
+        try:
+            func(*args)
+            return True
+        except can.CanError as exc:
+            self.state.set_status(f'CAN送信エラー: {exc}')
+            return False
 
     def _request_value(self, can_id: int, addr: int) -> Optional[float]:
         self._flush_rx()
@@ -239,9 +249,7 @@ class CanDiagWorker:
             self.state.target_pwm = 0.0
             self.state.target_vel = 0.0
             motor_ids = list(self.state.motor_ids)
-        for mid in motor_ids:
-            self._safe_call(ahcan.set_stop_mode, mid)
-            time.sleep(0.002)
+        send_stop_all(self.bus, motor_ids, self._safe_call_with_bus, inter_frame_sleep=0.002)
         self.state.set_status('全4輪 停止モード')
 
     def _apply_pwm_mode(self, pwm: float) -> None:
@@ -304,12 +312,9 @@ class CanDiagWorker:
             for mid, rdir, kp, ki, kd, fv, fa in zip(
                 motor_ids, rot_dirs, ps, is_, ds, ff_vs, ff_as
             ):
-                self._safe_call(ahcan.set_motor_rot_dir, mid, rdir)
-                time.sleep(0.002)
-                self._safe_call(ahcan.set_vel_pid_gain, mid, kp, ki, kd)
-                time.sleep(0.004)
-                self._safe_call(ahcan.set_ff_gain, mid, fv, fa)
-                time.sleep(0.004)
+                configure_motor_vel_params(
+                    self.bus, mid, rdir, kp, ki, kd, fv, fa, self._safe_call_with_bus
+                )
                 self._safe_call(ahcan.set_enc_vel_mode, mid)
                 time.sleep(0.002)
             time.sleep(0.02)
@@ -377,9 +382,9 @@ class CanDiagWorker:
                     self._apply_vel_mode(vel)
             elif action == 'pid':
                 self._apply_pid(
-                    float(payload.get('p', 40.711)),
-                    float(payload.get('i', 4138.3)),
-                    float(payload.get('d', 0.0)),
+                    float(payload.get('p', DEFAULT_VEL_PID_P_SCALAR)),
+                    float(payload.get('i', DEFAULT_VEL_PID_I_SCALAR)),
+                    float(payload.get('d', DEFAULT_VEL_PID_D_SCALAR)),
                 )
             elif action == 'clear':
                 self.state.clear_history()
@@ -392,175 +397,3 @@ class CanDiagWorker:
             self.poll_once()
             time.sleep(POLL_SLEEP)
         self._apply_stop()
-
-
-class _ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-
-
-class WheelDiagNode(Node):
-    """4輪同時比較診断 Web アプリノード (http://localhost:8766)."""
-
-    def __init__(
-        self,
-        bus: Optional[can.BusABC] = None,
-        start_http_server: bool = True,
-        start_worker: bool = True,
-        http_port: Optional[int] = None,
-    ) -> None:
-        super().__init__('wheel_diag_node')
-
-        self.declare_parameter('can_interface', 'socketcan')
-        self.declare_parameter('can_channel', 'can0')
-        self.declare_parameter('http_host', '0.0.0.0')
-        self.declare_parameter('http_port', 8766)
-        self.declare_parameter('motor_ids', [0x050, 0x051, 0x052, 0x053])
-        self.declare_parameter('motor_rot_dirs', [0, 0, 0, 0])
-        self.declare_parameter('vel_pid_p', [40.711, 40.711, 40.711, 40.711])
-        self.declare_parameter('vel_pid_i', [4138.3, 4138.3, 4138.3, 4138.3])
-        self.declare_parameter('vel_pid_d', [0.0, 0.0, 0.0, 0.0])
-        self.declare_parameter('ff_vel_gain', [0.0, 0.0, 0.0, 0.0])
-        self.declare_parameter('ff_acc_gain', [0.0, 0.0, 0.0, 0.0])
-
-        can_interface = str(self.get_parameter('can_interface').value)
-        can_channel = str(self.get_parameter('can_channel').value)
-        self.http_host = str(self.get_parameter('http_host').value)
-        self.http_port = int(self.get_parameter('http_port').value) if http_port is None else int(http_port)
-
-        self.state = WheelDiagState(
-            motor_ids=[int(v) for v in self.get_parameter('motor_ids').value],
-            motor_rot_dirs=[int(v) for v in self.get_parameter('motor_rot_dirs').value],
-            vel_pid_p=[float(v) for v in self.get_parameter('vel_pid_p').value],
-            vel_pid_i=[float(v) for v in self.get_parameter('vel_pid_i').value],
-            vel_pid_d=[float(v) for v in self.get_parameter('vel_pid_d').value],
-            ff_vel_gain=[float(v) for v in self.get_parameter('ff_vel_gain').value],
-            ff_acc_gain=[float(v) for v in self.get_parameter('ff_acc_gain').value],
-        )
-
-        if bus is not None:
-            self.bus = bus
-            self._owns_bus = False
-        else:
-            self.bus = can.Bus(interface=can_interface, channel=can_channel)
-            self._owns_bus = True
-
-        self.worker = CanDiagWorker(self.bus, self.state)
-        if start_worker:
-            self.worker.start()
-
-        self._server: Optional[_ThreadedHTTPServer] = None
-        self._http_thread: Optional[threading.Thread] = None
-        if start_http_server:
-            web_dir = self._resolve_web_dir()
-            self._server = _ThreadedHTTPServer(
-                (self.http_host, self.http_port),
-                self._make_handler(web_dir),
-            )
-            self._http_thread = threading.Thread(
-                target=self._server.serve_forever,
-                daemon=True,
-            )
-            self._http_thread.start()
-            self.get_logger().info(
-                f'WheelDiagNode started: http://localhost:{self.http_port} '
-                f'(CAN={can_interface}:{can_channel})'
-            )
-
-    @staticmethod
-    def _resolve_web_dir() -> str:
-        try:
-            share_dir = get_package_share_directory('harurobo_asimawari')
-            candidate = os.path.join(share_dir, 'web')
-            if os.path.isdir(candidate):
-                return candidate
-        except Exception:
-            pass
-        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web')
-
-    def _make_handler(self, web_dir: str):
-        node = self
-
-        class Handler(http.server.SimpleHTTPRequestHandler):
-            def __init__(self, *args, **kwargs):
-                super().__init__(*args, directory=web_dir, **kwargs)
-
-            def log_message(self, format, *args):
-                pass
-
-            def do_GET(self):
-                if self.path == '/api/diag':
-                    body = json.dumps(node.state.snapshot(), ensure_ascii=False).encode('utf-8')
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/json; charset=utf-8')
-                    self.send_header('Cache-Control', 'no-store')
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
-                if self.path in ('/', '/index.html'):
-                    self.path = '/wheel_diag.html'
-                return super().do_GET()
-
-            def do_POST(self):
-                length = int(self.headers.get('Content-Length', '0'))
-                raw = self.rfile.read(length) if length > 0 else b'{}'
-                try:
-                    data = json.loads(raw.decode('utf-8'))
-                except json.JSONDecodeError:
-                    self.send_response(400)
-                    self.end_headers()
-                    return
-
-                if self.path == '/api/stop':
-                    node.worker.enqueue('stop')
-                elif self.path == '/api/pwm':
-                    node.worker.enqueue('pwm', {'value': data.get('value', 0.0)})
-                elif self.path == '/api/vel':
-                    node.worker.enqueue('vel', {'value': data.get('value', 0.0)})
-                elif self.path == '/api/enabled':
-                    node.worker.enqueue('enabled', {'enabled': data.get('enabled', [])})
-                elif self.path == '/api/pid':
-                    node.worker.enqueue('pid', data)
-                elif self.path == '/api/clear':
-                    node.worker.enqueue('clear')
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(b'{"ok":true}')
-
-        return Handler
-
-    def shutdown_all(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
-        if self._http_thread is not None:
-            self._http_thread.join(timeout=1.0)
-            self._http_thread = None
-        self.worker.stop()
-        if self._owns_bus:
-            self.bus.shutdown()
-
-
-def main(args=None) -> None:
-    rclpy.init(args=args)
-    node = WheelDiagNode()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.shutdown_all()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
-
-
-if __name__ == '__main__':
-    main()

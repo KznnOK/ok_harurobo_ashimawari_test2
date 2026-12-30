@@ -48,8 +48,7 @@
   - 並進には加減速制限があるが、旋回 `omega_manual` には未適用。
 
 ### 優先度：低（コード・設定の整理）
-- [ ] `omni_drive_node.py` L96 のデフォルト `motor_ids` を `[0x050, 0x051, 0x052, 0x053]` から実測確定値 `[0x052, 0x050, 0x051, 0x053]` に揃える。
-- [ ] `omni_drive_node.py` L325 で `/cmd_vel` 受信のたびに `_publish_wheel_rps()` を呼んでいる重複配信（計約 70Hz）を整理する。
+- （現在なし）
 
 ---
 
@@ -72,6 +71,19 @@
 ---
 
 ## 4. これまでの実機テスト経緯・解決済み一覧
+
+### 2026-12-30（リファクタリング：`refactor/omni-drive` ブランチ ※実機確認後に `main` マージ予定）
+* [x] **共通基盤の切り出し**：
+  * `defaults.py`：デフォルト `motor_ids`（実測確定値 `[0x052, 0x050, 0x051, 0x053]`）、PID・前送りゲイン、車体寸法を 1 箇所に集約。
+  * `can_helpers.py`：CAN リトライ送信・モーター設定送信・全輪停止送信を共通化。
+  * `web_common.py`：`ThreadedHTTPServer`・`resolve_web_dir()` を共通化し、`web_visualizer_node.py` の `_wrap_rad()` 重複を `heading_controller.wrap_rad` に統一。
+* [x] **`omni_drive_node.py` のリファクタリング**：
+  * 動作状態を `DriveState` Enum（`IDLE_STOPPED` / `DRIVING` / `DIAG` / `CLOSED`）へ統一し、全状態遷移・CAN 送信を `RLock` で排他保護。
+  * `/diag/cmd` 処理を `diag_controller.py`（`DiagCommandController`）へ分離。
+  * アイドル停止監視（`_check_idle_stop`）と `/wheel_rps` 配信（`_publish_wheel_rps`）を分離し、`/cmd_vel` 受信ごとの重複配信（計約 70Hz）を解消。
+* [x] **単体起動用 `WheelDiagNode`（8766 ポート）の削除**：統合 `/diag` のみに一本化（`wheel_diag_node.py` は `WheelDiagState` / `CanDiagWorker` のみ、`setup.py` と `omni_drive.yaml` からも削除）。
+* [x] **`field_teleop_node.py` の整理**：`__init__` を `_declare_parameters()` / `_load_parameters()` に分割。
+* [x] **テスト分割・拡充**：旧 `test_omni_kinematics.py`（724 行）を機能別 4 ファイル＋`can_test_helpers.py` へ分割し、`DriveState` 遷移・起動時 `stop_mode`・`/diag` 速度 `0.0`→`stop_mode` を含む全 15 テストを仮想 CAN でパス確認。
 
 ### 2026-12-29（実装・ドキュメント統合）
 * [x] 緊急停止解除時の車輪急回転対策（案 1）を実装・ビルド・仮想 CAN 検証完了。

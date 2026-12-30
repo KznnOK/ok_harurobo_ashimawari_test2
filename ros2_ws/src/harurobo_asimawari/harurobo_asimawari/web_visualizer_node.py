@@ -8,22 +8,27 @@ import json
 import math
 import os
 import re
-import socketserver
 import threading
 import time
 from typing import Dict, List, Optional
 
-from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
+from harurobo_asimawari.defaults import (
+    DEFAULT_GEAR_RATIO,
+    DEFAULT_MOTOR_IDS,
+    DEFAULT_ROBOT_RADIUS_M,
+    DEFAULT_VEL_PID_D_SCALAR,
+    DEFAULT_VEL_PID_I_SCALAR,
+    DEFAULT_VEL_PID_P_SCALAR,
+    DEFAULT_WHEEL_RADIUS_M,
+)
+from harurobo_asimawari.heading_controller import wrap_rad
 from harurobo_asimawari.omni_kinematics import forward_kinematics_x_omni_rps
+from harurobo_asimawari.web_common import resolve_web_dir, ThreadedHTTPServer
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool, Empty, Float64, Float64MultiArray, Int32, String
-
-
-def _wrap_rad(rad: float) -> float:
-    return (rad + math.pi) % (2.0 * math.pi) - math.pi
 
 
 class VisualizerState:
@@ -133,7 +138,7 @@ class VisualizerState:
 
             if 0.0 < dt <= 0.15:
                 if not self._is_imu_fresh_locked(now):
-                    self.yaw = _wrap_rad(self.yaw + wz * dt)
+                    self.yaw = wrap_rad(self.yaw + wz * dt)
                 cos_y = math.cos(self.yaw)
                 sin_y = math.sin(self.yaw)
                 self.x += (vx * cos_y - vy * sin_y) * dt
@@ -147,7 +152,7 @@ class VisualizerState:
 
     def update_imu_yaw(self, yaw_rad: float, now: float) -> None:
         with self.lock:
-            wrapped = _wrap_rad(float(yaw_rad))
+            wrapped = wrap_rad(float(yaw_rad))
             self.imu_yaw_rad = wrapped
             self.yaw = wrapped
             self.last_imu_time = now
@@ -208,7 +213,7 @@ class VisualizerState:
         with self.lock:
             imu_yaw_deg = math.degrees(self.imu_yaw_rad)
             yaw_err_deg = math.degrees(
-                _wrap_rad(math.radians(self.target_yaw_deg) - self.imu_yaw_rad)
+                wrap_rad(math.radians(self.target_yaw_deg) - self.imu_yaw_rad)
             )
             return [
                 f'{elapsed_sec:.4f}',
@@ -288,7 +293,11 @@ class VisualizerState:
                 'enabled': [True] * n,
                 'motor_ids': [f'0x{mid:03X}' for mid in self.motor_ids],
                 'rot_dirs': [0] * n,
-                'pid': {'p': [40.711] * n, 'i': [4138.3] * n, 'd': [0.0] * n},
+                'pid': {
+                    'p': [DEFAULT_VEL_PID_P_SCALAR] * n,
+                    'i': [DEFAULT_VEL_PID_I_SCALAR] * n,
+                    'd': [DEFAULT_VEL_PID_D_SCALAR] * n,
+                },
                 'pos_deg': [None] * n,
                 'vel_rps': [None] * n,
                 'avg_vel_rps': [None] * n,
@@ -406,11 +415,6 @@ class VisualizerState:
             }
 
 
-class _ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-
-
 class WebVisualizerNode(Node):
     """2D ロボット姿勢・移動ビジュアライザ + 4輪同時診断 HTTP サーバー内蔵 ROS 2 ノード."""
 
@@ -423,10 +427,10 @@ class WebVisualizerNode(Node):
 
         self.declare_parameter('http_host', '0.0.0.0')
         self.declare_parameter('http_port', 8765)
-        self.declare_parameter('wheel_radius_m', 0.0625)
-        self.declare_parameter('robot_radius_m', 0.258)
-        self.declare_parameter('gear_ratio', 1.0)
-        self.declare_parameter('motor_ids', [0x050, 0x051, 0x052, 0x053])
+        self.declare_parameter('wheel_radius_m', DEFAULT_WHEEL_RADIUS_M)
+        self.declare_parameter('robot_radius_m', DEFAULT_ROBOT_RADIUS_M)
+        self.declare_parameter('gear_ratio', DEFAULT_GEAR_RATIO)
+        self.declare_parameter('motor_ids', list(DEFAULT_MOTOR_IDS))
         self.declare_parameter('axis_x', 1)
         self.declare_parameter('axis_y', 0)
         self.declare_parameter('axis_omega', 2)
@@ -483,13 +487,13 @@ class WebVisualizerNode(Node):
         self._log_path = ''
         self._log_timer = self.create_timer(0.02, self._log_step)
 
-        self._server: Optional[_ThreadedHTTPServer] = None
+        self._server: Optional[ThreadedHTTPServer] = None
         self._http_thread: Optional[threading.Thread] = None
 
         if start_http_server:
-            web_dir = self._resolve_web_dir()
+            web_dir = resolve_web_dir()
             handler_cls = self._make_handler(web_dir)
-            self._server = _ThreadedHTTPServer((self.http_host, self.http_port), handler_cls)
+            self._server = ThreadedHTTPServer((self.http_host, self.http_port), handler_cls)
             self._http_thread = threading.Thread(
                 target=self._server.serve_forever,
                 daemon=True,
@@ -500,17 +504,6 @@ class WebVisualizerNode(Node):
                 f'& http://localhost:{self.http_port}/diag '
                 f'(bound {self.http_host}:{self.http_port})'
             )
-
-    @staticmethod
-    def _resolve_web_dir() -> str:
-        try:
-            share_dir = get_package_share_directory('harurobo_asimawari')
-            candidate = os.path.join(share_dir, 'web')
-            if os.path.isdir(candidate):
-                return candidate
-        except Exception:
-            pass
-        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web')
 
     def _on_wheel_rps(self, msg: Float64MultiArray) -> None:
         self.state.update_wheel_rps(list(msg.data), time.monotonic())
@@ -719,9 +712,9 @@ class WebVisualizerNode(Node):
                 elif path in ('/api/pid', '/api/diag/pid'):
                     node._publish_diag_cmd({
                         'action': 'pid',
-                        'p': data.get('p', 40.711),
-                        'i': data.get('i', 4138.3),
-                        'd': data.get('d', 0.0),
+                        'p': data.get('p', DEFAULT_VEL_PID_P_SCALAR),
+                        'i': data.get('i', DEFAULT_VEL_PID_I_SCALAR),
+                        'd': data.get('d', DEFAULT_VEL_PID_D_SCALAR),
                     })
                 elif path in ('/api/clear', '/api/diag/clear'):
                     node._publish_diag_cmd({'action': 'clear'})

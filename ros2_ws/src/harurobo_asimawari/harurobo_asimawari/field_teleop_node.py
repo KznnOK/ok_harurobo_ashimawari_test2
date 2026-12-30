@@ -23,6 +23,71 @@ class FieldTeleopNode(Node):
     def __init__(self) -> None:
         super().__init__('field_teleop_node')
 
+        self._declare_parameters()
+        topics, control_rate_hz = self._load_parameters()
+
+        self.current_yaw_rad: Optional[float] = None
+        self._has_joy = False
+        self._vx_input = 0.0
+        self._vy_input = 0.0
+        self._vx_cmd = 0.0
+        self._vy_cmd = 0.0
+        self._omega_manual = 0.0
+        self.slow_mode_active = False
+
+        self._prev_reset_pressed = False
+        self._prev_dpad_dir = 0
+        self._last_step_time = time.monotonic()
+
+        self.cmd_vel_pub = self.create_publisher(Twist, topics['cmd_vel'], 10)
+        self.reset_yaw_pub = self.create_publisher(Empty, topics['reset_yaw'], 10)
+        self.fc_state_pub = self.create_publisher(Bool, topics['fc_state'], 10)
+        self.hh_state_pub = self.create_publisher(Bool, topics['hh_state'], 10)
+        self.slow_state_pub = self.create_publisher(Bool, topics['slow_state'], 10)
+        self.target_yaw_pub = self.create_publisher(Float64, topics['target_yaw'], 10)
+        self.turning_90_pub = self.create_publisher(Bool, topics['turning_90'], 10)
+        self.cardinal_state_pub = self.create_publisher(Bool, topics['cardinal_state'], 10)
+
+        self.joy_sub = self.create_subscription(Joy, topics['joy'], self.joy_callback, 10)
+        self.yaw_sub = self.create_subscription(Float64, topics['yaw_rad'], self.yaw_callback, 10)
+        self.reset_sub = self.create_subscription(
+            Empty,
+            topics['reset_yaw'],
+            self.on_reset_yaw_topic,
+            10,
+        )
+        self.set_fc_sub = self.create_subscription(
+            Bool,
+            topics['set_fc'],
+            self.set_field_centric_callback,
+            10,
+        )
+        self.set_hh_sub = self.create_subscription(
+            Bool,
+            topics['set_hh'],
+            self.set_heading_hold_callback,
+            10,
+        )
+        self.set_cardinal_sub = self.create_subscription(
+            Bool,
+            topics['set_cardinal'],
+            self.set_cardinal_only_callback,
+            10,
+        )
+
+        period = 1.0 / max(1.0, control_rate_hz)
+        self.control_timer = self.create_timer(period, self.control_step)
+        self._publish_status_topics()
+
+        self.get_logger().info(
+            f'FieldTeleopNode started (field_centric={self.use_field_centric}, '
+            f'heading_hold={self.heading_ctrl.heading_hold_enabled}, '
+            f'cardinal_only={self.cardinal_only}, '
+            f'slow_button={self.slow_button}, slow_scale={self.slow_scale}, '
+            f'dpad_turn_axis={self.dpad_turn_axis})'
+        )
+
+    def _declare_parameters(self) -> None:
         self.declare_parameter('use_field_centric', True)
         self.declare_parameter('max_linear_vel_mps', 1.0)
         self.declare_parameter('max_angular_vel_radps', 2.0)
@@ -73,6 +138,7 @@ class FieldTeleopNode(Node):
         self.declare_parameter('heading_deadband_deg', 1.5)
         self.declare_parameter('turn_90_tolerance_deg', 2.0)
 
+    def _load_parameters(self):
         self.use_field_centric = bool(self.get_parameter('use_field_centric').value)
         self.max_linear_vel_mps = float(self.get_parameter('max_linear_vel_mps').value)
         self.max_angular_vel_radps = float(self.get_parameter('max_angular_vel_radps').value)
@@ -80,19 +146,21 @@ class FieldTeleopNode(Node):
         self.max_linear_decel_mps2 = float(self.get_parameter('max_linear_decel_mps2').value)
         control_rate_hz = float(self.get_parameter('control_rate_hz').value)
 
-        joy_topic = str(self.get_parameter('joy_topic').value)
-        yaw_rad_topic = str(self.get_parameter('yaw_rad_topic').value)
-        cmd_vel_topic = str(self.get_parameter('cmd_vel_topic').value)
-        reset_yaw_topic = str(self.get_parameter('reset_yaw_topic').value)
-        set_fc_topic = str(self.get_parameter('set_field_centric_topic').value)
-        fc_state_topic = str(self.get_parameter('field_centric_state_topic').value)
-        set_hh_topic = str(self.get_parameter('set_heading_hold_topic').value)
-        hh_state_topic = str(self.get_parameter('heading_hold_state_topic').value)
-        slow_state_topic = str(self.get_parameter('slow_mode_state_topic').value)
-        target_yaw_topic = str(self.get_parameter('target_yaw_deg_topic').value)
-        turning_90_topic = str(self.get_parameter('turning_90_state_topic').value)
-        set_cardinal_topic = str(self.get_parameter('set_cardinal_only_topic').value)
-        cardinal_state_topic = str(self.get_parameter('cardinal_only_state_topic').value)
+        topics = {
+            'joy': str(self.get_parameter('joy_topic').value),
+            'yaw_rad': str(self.get_parameter('yaw_rad_topic').value),
+            'cmd_vel': str(self.get_parameter('cmd_vel_topic').value),
+            'reset_yaw': str(self.get_parameter('reset_yaw_topic').value),
+            'set_fc': str(self.get_parameter('set_field_centric_topic').value),
+            'fc_state': str(self.get_parameter('field_centric_state_topic').value),
+            'set_hh': str(self.get_parameter('set_heading_hold_topic').value),
+            'hh_state': str(self.get_parameter('heading_hold_state_topic').value),
+            'slow_state': str(self.get_parameter('slow_mode_state_topic').value),
+            'target_yaw': str(self.get_parameter('target_yaw_deg_topic').value),
+            'turning_90': str(self.get_parameter('turning_90_state_topic').value),
+            'set_cardinal': str(self.get_parameter('set_cardinal_only_topic').value),
+            'cardinal_state': str(self.get_parameter('cardinal_only_state_topic').value),
+        }
 
         self.axis_x = int(self.get_parameter('axis_x').value)
         self.axis_y = int(self.get_parameter('axis_y').value)
@@ -117,67 +185,7 @@ class FieldTeleopNode(Node):
             turn_90_tolerance_deg=float(self.get_parameter('turn_90_tolerance_deg').value),
             heading_hold_enabled=bool(self.get_parameter('heading_hold_enabled').value),
         )
-
-        self.current_yaw_rad: Optional[float] = None
-        self._has_joy = False
-        self._vx_input = 0.0
-        self._vy_input = 0.0
-        self._vx_cmd = 0.0
-        self._vy_cmd = 0.0
-        self._omega_manual = 0.0
-        self.slow_mode_active = False
-
-        self._prev_reset_pressed = False
-        self._prev_dpad_dir = 0
-        self._last_step_time = time.monotonic()
-
-        self.cmd_vel_pub = self.create_publisher(Twist, cmd_vel_topic, 10)
-        self.reset_yaw_pub = self.create_publisher(Empty, reset_yaw_topic, 10)
-        self.fc_state_pub = self.create_publisher(Bool, fc_state_topic, 10)
-        self.hh_state_pub = self.create_publisher(Bool, hh_state_topic, 10)
-        self.slow_state_pub = self.create_publisher(Bool, slow_state_topic, 10)
-        self.target_yaw_pub = self.create_publisher(Float64, target_yaw_topic, 10)
-        self.turning_90_pub = self.create_publisher(Bool, turning_90_topic, 10)
-        self.cardinal_state_pub = self.create_publisher(Bool, cardinal_state_topic, 10)
-
-        self.joy_sub = self.create_subscription(Joy, joy_topic, self.joy_callback, 10)
-        self.yaw_sub = self.create_subscription(Float64, yaw_rad_topic, self.yaw_callback, 10)
-        self.reset_sub = self.create_subscription(
-            Empty,
-            reset_yaw_topic,
-            self.on_reset_yaw_topic,
-            10,
-        )
-        self.set_fc_sub = self.create_subscription(
-            Bool,
-            set_fc_topic,
-            self.set_field_centric_callback,
-            10,
-        )
-        self.set_hh_sub = self.create_subscription(
-            Bool,
-            set_hh_topic,
-            self.set_heading_hold_callback,
-            10,
-        )
-        self.set_cardinal_sub = self.create_subscription(
-            Bool,
-            set_cardinal_topic,
-            self.set_cardinal_only_callback,
-            10,
-        )
-
-        period = 1.0 / max(1.0, control_rate_hz)
-        self.control_timer = self.create_timer(period, self.control_step)
-        self._publish_status_topics()
-
-        self.get_logger().info(
-            f'FieldTeleopNode started (field_centric={self.use_field_centric}, '
-            f'heading_hold={self.heading_ctrl.heading_hold_enabled}, '
-            f'cardinal_only={self.cardinal_only}, '
-            f'slow_button={self.slow_button}, slow_scale={self.slow_scale}, '
-            f'dpad_turn_axis={self.dpad_turn_axis})'
-        )
+        return topics, control_rate_hz
 
     def _publish_status_topics(self) -> None:
         msg_fc = Bool()
